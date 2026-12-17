@@ -23,7 +23,7 @@ async def lifespan(app):
         yield
 
 
-app = FastAPI(title="SlotPilot", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="SlotPilot", version="0.4.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 

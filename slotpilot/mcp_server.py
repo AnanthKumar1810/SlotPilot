@@ -1,6 +1,7 @@
 """Standalone authenticated Streamable HTTP transport for SlotPilot."""
 
 import json
+import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
@@ -45,6 +46,8 @@ class SchedulingServer(FastMCP):
             json_response=True,
             max_request_body_size=131072,
         )
+        if os.getenv("SLOTPILOT_COMPOSE") == "1":
+            self.settings.transport_security.allowed_hosts.append("mcp:8001")
         self.handlers = {}
 
     def add_tool(self, fn, name=None, **kwargs):

@@ -40,9 +40,29 @@ services:
       api:
         condition: service_healthy
     environment:
+      SLOTPILOT_COMPOSE: "1"
       DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@db:5432/slotpilot
     command: ["python", "-m", "uvicorn", "slotpilot.mcp_server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
     ports: ["127.0.0.1:8001:8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8001), 2).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+  agent:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      mcp:
+        condition: service_healthy
+    environment:
+      SLOTPILOT_MCP_URL: http://mcp:8001/mcp
+      AGENT_MODEL: ${AGENT_MODEL:-}
+      AGENT_MODEL_URL: ${AGENT_MODEL_URL:-}
+      AGENT_MODEL_KEY: ${AGENT_MODEL_KEY:-}
+    command: ["python", "-m", "uvicorn", "slotpilot.agent:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports: ["127.0.0.1:8002:8002"]
   test-db:
     <<: *postgres
     profiles: [test]

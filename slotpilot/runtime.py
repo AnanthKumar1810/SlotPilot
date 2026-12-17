@@ -1,0 +1,241 @@
+"""Bounded scheduling loop. Only MCP can read or change the calendar."""
+
+import asyncio
+import json
+import os
+import re
+from datetime import datetime
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from . import planner
+from .schemas import Appointment, Interval
+
+WRITES = {
+    "book_appointment": "Booked",
+    "reschedule_appointment": "Rescheduled",
+    "cancel_appointment": "Cancelled",
+    "add_member": "Added guest to",
+    "remove_member": "Removed guest from",
+}
+READS = {"get_appointment", "list_appointments", "check_availability", "suggest_slots"}
+MAX_STEPS = 5
+
+
+def verified(name, args, receipt, record):
+    try:
+        saved = Appointment.model_validate(receipt)
+        current = Appointment.model_validate(record)
+        if current != saved or current.id != UUID(
+            args.get("appointment_id", str(current.id))
+        ):
+            return False
+        if name == "cancel_appointment":
+            return current.cancelled
+        if current.cancelled:
+            return False
+        if name in {"book_appointment", "reschedule_appointment"}:
+            times = Interval.model_validate(
+                {k: args[k] for k in ("starts_at", "ends_at")}
+            )
+            if (times.starts_at, times.ends_at) != (current.starts_at, current.ends_at):
+                return False
+            return name == "reschedule_appointment" or (
+                current.title == args["title"].strip()
+                and set(current.member_ids)
+                == {UUID(uid) for uid in args.get("member_ids", [])}
+            )
+        present = UUID(args["member_id"]) in current.member_ids
+        return present if name == "add_member" else not present
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def summarize(result):
+    if "appointments" in result:
+        return f"Found {len(result['appointments'])} meeting(s) on this page."
+    if "slots" in result:
+        lead = (
+            "The window is free."
+            if result["available"]
+            else "The full window is unavailable."
+        )
+        return f"{lead} Found {len(result['slots'])} suggested slot(s)."
+    return (
+        f"{result['title']} starts at {result['starts_at']}."
+        if not result["cancelled"]
+        else "This appointment was cancelled."
+    )
+
+
+def grounded(message, args, history):
+    """Guest IDs must be explicit. Resolve a meeting by one matching title only."""
+    text = message.casefold()
+    ids = set(re.findall(r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", text))
+    guests = list(args.get("member_ids", []))
+    if "member_id" in args:
+        guests.append(args["member_id"])
+    if any(uid.lower() not in ids for uid in guests):
+        return False
+    target = args.get("appointment_id", "").lower()
+    if not target or target in ids:
+        return True
+    matches = {
+        row["id"]
+        for item in history
+        for row in item["result"].get("appointments", [])
+        if row["title"].casefold() in text and not row["cancelled"]
+    }
+    return matches == {target}
+
+
+class Run:
+    def __init__(self, request):
+        self.request = request
+        self.trace = []
+        self.pending = False
+        self.model = bool(
+            os.getenv("AGENT_MODEL", "").strip()
+            and os.getenv("AGENT_MODEL_URL", "").strip()
+        )
+
+    def answer(self, status, message, **extra):
+        return {
+            "request_id": str(self.request.request_id),
+            "status": status,
+            "message": message,
+            "planner": "model" if self.model else "local",
+            "trace": self.trace,
+            **extra,
+        }
+
+    def unknown(self):
+        return self.answer(
+            "unverified",
+            "The change may have committed. Check the calendar before retrying with the same request ID.",
+        )
+
+    async def invoke(self, session, name, args):
+        for attempt in (1, 2):
+            step = {"tool": name, "attempt": attempt, "outcome": "pending"}
+            self.trace.append(step)
+            try:
+                result = await asyncio.wait_for(
+                    session.call_tool(name, args), timeout=6
+                )
+            except TimeoutError:
+                step["outcome"] = "timeout"
+                if attempt == 1:
+                    continue
+                raise
+            data = result.structuredContent or {}
+            if not result.isError:
+                step["outcome"] = "ok"
+                return data, None
+            code = data.get("status", 502)
+            step["outcome"] = code
+            if code != 503 or attempt == 2:
+                return None, code
+
+    async def run(self, session):
+        catalog = await session.list_tools()
+        tools = {
+            t.name: {"description": t.description, "inputSchema": t.inputSchema}
+            for t in catalog.tools
+            if t.name in READS | WRITES.keys()
+        }
+        self.trace.append({"discovered": len(tools)})
+        history = []
+        seen = set()
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        for _ in range(MAX_STEPS):
+            try:
+                decision = await planner.plan(self.request.message, tools, history, now)
+            except ValueError:
+                return self.answer(
+                    "failed", "Planner unavailable or returned an invalid decision."
+                )
+            if decision.get("clarify"):
+                return self.answer("clarify", decision["clarify"])
+            if decision.get("finish") and history:
+                result = history[-1]["result"]
+                if re.search(
+                    r"\b(book|schedule|cancel|add|invite|move|reschedule|remove|create|change|delete)\b",
+                    self.request.message,
+                    re.IGNORECASE,
+                ):
+                    return self.answer(
+                        "clarify",
+                        "No change made. Specify the exact action and target.",
+                        result=result,
+                    )
+                return self.answer("completed", summarize(result), result=result)
+            name = decision.get("tool")
+            args = decision.get("arguments")
+            if name not in tools or not isinstance(args, dict):
+                return self.answer("failed", "No supported tool was selected.")
+            schema = tools[name]["inputSchema"] | {"additionalProperties": False}
+            if "idempotency_key" in args or not Draft202012Validator(
+                schema, format_checker=FormatChecker()
+            ).is_valid(args):
+                return self.answer(
+                    "clarify",
+                    "Please check the meeting ID, participants and timestamps.",
+                )
+            if not grounded(self.request.message, args, history):
+                return self.answer(
+                    "clarify", "Please provide the exact meeting and guest UUIDs."
+                )
+            signature = json.dumps([name, args], sort_keys=True)
+            if signature in seen:
+                return self.answer(
+                    "stopped",
+                    "Repeated scheduling step. Please specify the exact request.",
+                )
+            seen.add(signature)
+            if name in WRITES:
+                if "get_appointment" not in tools:
+                    return self.answer(
+                        "failed", "Cannot verify changes with this server."
+                    )
+                if self.model and self.request.approval != decision:
+                    return self.answer(
+                        "confirm",
+                        "Review the proposed action before approving it.",
+                        proposal=decision,
+                    )
+                self.pending = True
+                args = args | {"idempotency_key": f"agent-{self.request.request_id}"}
+            result, error = await self.invoke(session, name, args)
+            if error:
+                if self.pending and error not in (404, 409, 422):
+                    return self.unknown()
+                self.pending = False
+                return self.answer(
+                    "conflict" if error == 409 else "failed",
+                    {
+                        404: "Appointment or guest unavailable.",
+                        409: "Scheduling or retry conflict. Check availability and request ID.",
+                        422: "Invalid scheduling details.",
+                    }.get(error, "Tool unavailable."),
+                    code=error,
+                )
+            if name in WRITES:
+                current, error = await self.invoke(
+                    session, "get_appointment", {"appointment_id": result["id"]}
+                )
+                if error or not verified(name, args, result, current):
+                    return self.unknown()
+                self.pending = False
+                return self.answer(
+                    "completed", f"{WRITES[name]} {current['title']}.", result=current
+                )
+            history.append({"tool": name, "arguments": args, "result": result})
+            if not self.model and (
+                name != "check_availability"
+                or not self.request.message.lower().startswith("book")
+            ):
+                return self.answer("completed", summarize(result), result=result)
+        return self.answer("stopped", "Planning limit reached. Narrow the request.")
