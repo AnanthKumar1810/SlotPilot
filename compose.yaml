@@ -24,7 +24,6 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@db:5432/slotpilot
-      ORGANIZER_ID: "00000000-0000-0000-0000-000000000001"
       API_TOKEN: ${API_TOKEN:?Set API_TOKEN}
     command: ["sh", "-ec", "python -m alembic upgrade head && python -m slotpilot.seed && exec python -m uvicorn slotpilot.api:app --host 0.0.0.0 --port 8000"]
     ports: ["127.0.0.1:8000:8000"]

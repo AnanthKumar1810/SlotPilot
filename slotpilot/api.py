@@ -1,12 +1,11 @@
-"""Local, single-organizer HTTP adapter."""
+"""Multi-organizer HTTP adapter."""
 
 import os
-import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import OperationalError
@@ -14,7 +13,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from . import access, members
 from . import scheduling as service
+from .availability import availability
 
 
 class Interval(BaseModel):
@@ -36,13 +37,6 @@ class Appointment(Booking):
 
 @asynccontextmanager
 async def lifespan(app):
-    token = os.environ["API_TOKEN"]
-    if len(token) < 32 or not token.isascii() or any(c.isspace() for c in token):
-        raise RuntimeError(
-            "Set API_TOKEN to a random ASCII token of at least 32 characters"
-        )
-    app.state.token = token.encode()
-    app.state.actor = UUID(os.environ["ORGANIZER_ID"])
     with ConnectionPool(
         os.environ["DATABASE_URL"],
         min_size=1,
@@ -59,7 +53,7 @@ async def lifespan(app):
         yield
 
 
-app = FastAPI(title="SlotPilot", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="SlotPilot", version="0.2.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -67,13 +61,11 @@ def actor(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ):
-    if not credentials or not secrets.compare_digest(
-        credentials.credentials.encode(), request.app.state.token
-    ):
-        raise HTTPException(
-            401, "Invalid token", headers={"WWW-Authenticate": "Bearer"}
-        )
-    return request.app.state.actor
+    if credentials:
+        user = run(request, access.identify, credentials.credentials)
+        if user:
+            return user
+    raise HTTPException(401, "Invalid token", headers={"WWW-Authenticate": "Bearer"})
 
 
 @app.exception_handler(OperationalError)
@@ -101,45 +93,118 @@ def health():
 @app.get("/ready")
 def ready(request: Request):
     with request.app.state.pool.connection() as conn:
-        row = conn.execute(
-            "SELECT to_regclass('public.reservations') IS NOT NULL AS ok"
-        ).fetchone()
-        if (
-            not row["ok"]
-            or not conn.execute(
-                "SELECT 1 FROM users WHERE id=%s", (request.app.state.actor,)
-            ).fetchone()
-        ):
+        if not conn.execute(
+            "SELECT 1 WHERE to_regclass('public.api_keys') IS NOT NULL AND to_regclass('public.receipts') IS NOT NULL AND to_regclass('public.reservations') IS NOT NULL"
+        ).fetchone():
             raise HTTPException(503, "Setup incomplete")
+        if not conn.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone():
+            raise HTTPException(503, "No keys provisioned")
     return {"status": "ready"}
 
 
+User = Annotated[UUID, Depends(actor)]
+Key = Annotated[str | None, Header(alias="Idempotency-Key")]
+
+
+class Member(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    member_id: UUID
+
+
+class Window(Interval):
+    member_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    duration_minutes: int = Field(default=30, strict=True, ge=1, le=1440)
+    limit: int = Field(default=5, strict=True, ge=1, le=20)
+
+
+class Options(BaseModel):
+    available: bool
+    slots: list[Interval]
+
+
 @app.post("/appointments", status_code=201)
-def book(
-    request: Request, body: Booking, user: Annotated[UUID, Depends(actor)]
-) -> Appointment:
-    return run(request, service.book, user, **body.model_dump())
+def book(request: Request, body: Booking, user: User, key: Key = None) -> Appointment:
+    return run(request, access.mutate, user, key, service.book, **body.model_dump())
+
+
+@app.get("/appointments")
+def listing(
+    request: Request,
+    user: User,
+    include_cancelled: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Appointment]:
+    return run(
+        request,
+        members.list_appointments,
+        user,
+        include_cancelled=include_cancelled,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @app.get("/appointments/{appointment_id}")
-def get(
-    request: Request, appointment_id: UUID, user: Annotated[UUID, Depends(actor)]
-) -> Appointment:
+def get(request: Request, appointment_id: UUID, user: User) -> Appointment:
     return run(request, service.get, user, appointment_id)
 
 
 @app.patch("/appointments/{appointment_id}")
 def reschedule(
-    request: Request,
-    appointment_id: UUID,
-    body: Interval,
-    user: Annotated[UUID, Depends(actor)],
+    request: Request, appointment_id: UUID, body: Interval, user: User, key: Key = None
 ) -> Appointment:
-    return run(request, service.reschedule, user, appointment_id, **body.model_dump())
+    return run(
+        request,
+        access.mutate,
+        user,
+        key,
+        service.reschedule,
+        appointment_id=appointment_id,
+        **body.model_dump(),
+    )
 
 
 @app.delete("/appointments/{appointment_id}")
 def cancel(
-    request: Request, appointment_id: UUID, user: Annotated[UUID, Depends(actor)]
+    request: Request, appointment_id: UUID, user: User, key: Key = None
 ) -> Appointment:
-    return run(request, service.cancel, user, appointment_id)
+    return run(
+        request, access.mutate, user, key, service.cancel, appointment_id=appointment_id
+    )
+
+
+@app.post("/appointments/{appointment_id}/members")
+def invite(
+    request: Request, appointment_id: UUID, body: Member, user: User, key: Key = None
+) -> Appointment:
+    return run(
+        request,
+        access.mutate,
+        user,
+        key,
+        members.add_member,
+        appointment_id=appointment_id,
+        member_id=body.member_id,
+    )
+
+
+@app.delete("/appointments/{appointment_id}/members/{member_id}")
+def remove(
+    request: Request, appointment_id: UUID, member_id: UUID, user: User, key: Key = None
+) -> Appointment:
+    return run(
+        request,
+        access.mutate,
+        user,
+        key,
+        members.remove_member,
+        appointment_id=appointment_id,
+        member_id=member_id,
+    )
+
+
+@app.post("/availability")
+def check(request: Request, body: Window, user: User) -> Options:
+    """Check the entire window and suggest free intervals within it."""
+    return run(request, availability, user, **body.model_dump())

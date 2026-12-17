@@ -1,0 +1,74 @@
+"""One random API key per organizer. Rotation replaces the previous digest."""
+
+import hashlib
+import json
+import re
+from datetime import UTC, datetime
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from .scheduling import Conflict
+
+
+def provision(conn, user_id, token):
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token):
+        raise ValueError("Use a random URL-safe token of 32 to 256 characters")
+    conn.execute(
+        """INSERT INTO api_keys(user_id,digest) VALUES (%s,%s)
+        ON CONFLICT(user_id) DO UPDATE SET digest=excluded.digest""",
+        (user_id, hashlib.sha256(token.encode()).digest()),
+    )
+
+
+def identify(conn, token):
+    if not token or len(token) > 256:
+        return None
+    row = conn.execute(
+        "SELECT user_id FROM api_keys WHERE digest=%s",
+        (hashlib.sha256(token.encode()).digest(),),
+    ).fetchone()
+    return row["user_id"] if row else None
+
+
+def encode(value):
+    if isinstance(value, datetime):
+        if value.utcoffset() is None:
+            raise ValueError("Missing timestamp offset")
+        try:
+            return value.astimezone(UTC).isoformat()
+        except OverflowError as exc:
+            raise ValueError("Time outside supported UTC range") from exc
+    if isinstance(value, UUID):
+        return str(value)
+    raise TypeError("Unsupported receipt value")
+
+
+def mutate(conn, actor, key, operation, **params):
+    """A successful write and its replay snapshot share one transaction."""
+    if key is None:
+        return operation(conn, actor, **params)
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", key):
+        raise ValueError("Invalid Idempotency-Key")
+    request = json.dumps([operation.__name__, params], default=encode, sort_keys=True)
+    fingerprint = hashlib.sha256(request.encode()).digest()
+    with conn.transaction():
+        # Lock only competing retries. Hash collisions merely serialize other keys.
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"{actor}:{key}",)
+        )
+        old = conn.execute(
+            "SELECT fingerprint,result FROM receipts WHERE actor=%s AND key=%s",
+            (actor, key),
+        ).fetchone()
+        if old:
+            if old["fingerprint"] != fingerprint:
+                raise Conflict("Idempotency key already used for another request")
+            return old["result"]
+        result = operation(conn, actor, **params)
+        snapshot = json.loads(json.dumps(result, default=encode))
+        conn.execute(
+            "INSERT INTO receipts(actor,key,fingerprint,result) VALUES (%s,%s,%s,%s)",
+            (actor, key, fingerprint, Jsonb(snapshot)),
+        )
+        return snapshot

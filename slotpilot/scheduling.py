@@ -5,7 +5,7 @@ the caller's transaction so a failed reservation never leaves a partial event.
 """
 
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from psycopg.errors import ExclusionViolation, ForeignKeyViolation
@@ -73,6 +73,8 @@ def book(
     if not title or len(title) > 200:
         raise ValueError("Title must contain 1 to 200 characters")
     start, end = _interval(starts_at, ends_at)
+    if end - start > timedelta(days=1):
+        raise ValueError("Appointment duration exceeds 24 hours")
     if actor in member_ids or len(set(member_ids)) != len(member_ids):
         raise ValueError("Participants must be distinct, including the organizer")
     appointment_id = uuid4()
@@ -101,6 +103,8 @@ def reschedule(
     conn, actor: UUID, appointment_id: UUID, starts_at: datetime, ends_at: datetime
 ) -> dict:
     start, end = _interval(starts_at, ends_at)
+    if end - start > timedelta(days=1):
+        raise ValueError("Appointment duration exceeds 24 hours")
     with _write(conn):
         # The composite FK cascades this change to every reservation.
         result = conn.execute(

@@ -13,10 +13,14 @@ payload = {
 
 
 @pytest.fixture
-def client(monkeypatch, committed):
+def client(dsn, committed):
     token = uuid4().hex
-    monkeypatch.setenv("API_TOKEN", token)
-    monkeypatch.setenv("ORGANIZER_ID", str(committed[0]))
+    import psycopg
+
+    from slotpilot.access import provision
+
+    with psycopg.connect(dsn) as db:
+        provision(db, committed[0], token)
     with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as session:
         yield session
 

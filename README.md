@@ -1,6 +1,35 @@
-# SlotPilot 0.1 · Scheduling backend
+# SlotPilot 0.2 · Phase 2 local development
 
-A local, single-organizer appointment service for the Domesly Track 2.1 assignment. Start with the working HTTP flow before adding an MCP client. This checkpoint is for development only.
+This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0003 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
+
+## New operations
+
+| Operation | Behavior |
+|---|---|
+| GET /appointments | Lists meetings you organize, sorted by start then ID. Defaults to active only, limit 50, offset 0. Use include_cancelled=true for history. |
+| POST /appointments/{id}/members | Send {"member_id":"00000000-0000-0000-0000-000000000002"} to invite Rahul. A busy or duplicate guest returns 409. |
+| DELETE /appointments/{id}/members/{member_id} | Removes a guest and releases their reservation. The organizer cannot be removed. |
+| POST /availability | Takes a JSON body to keep guest lists out of URLs. Returns whole-window availability and the earliest non-overlapping suggestions. |
+
+Bookings last at most 24 hours. Cancelled meetings cannot be edited. Queries check the organizer and up to 50 unique guests over at most 31 days. A suggestion does not reserve the slot. Only a successful write does. For example, try this request at /docs after booking the 15:00 demo below.
+
+```json
+{
+  "starts_at":"2035-05-01T15:00:00+05:30",
+  "ends_at":"2035-05-01T17:00:00+05:30",
+  "member_ids":["00000000-0000-0000-0000-000000000002"],
+  "duration_minutes":30,
+  "limit":3
+}
+```
+
+With only the 15:00–15:45 meeting booked, the first suggestion starts at 15:45 IST (10:15 UTC). The available field means the entire window is free, independent of whether a requested duration fits.
+
+## Identity and retries
+
+Seed uses API_TOKEN for the first demo account. Running seed again restores that configured key. Never use demo seeding in production. For a second actor run python -m slotpilot.issue_key 00000000-0000-0000-0000-000000000002 in the configured virtual environment or prefix with docker compose exec api. Save the printed secret privately. Running the command again revokes the previous key. Only a SHA-256 digest is stored in api_keys. Use a fresh high-entropy secret per actor.
+
+Use an optional Idempotency-Key header on every mutation. Use 1–128 characters drawn from letters, digits, period, underscore, tilde and hyphen. Retry the same operation, target and body with the same key after a network failure. The transaction commits both the mutation and its receipt. Matching retries return the original snapshot even if the appointment has since changed. Fetch the appointment to see current state. Reusing a key for a different operation or payload returns 409. Failed writes do not consume the key. Receipts are retained indefinitely in this local build.
 
 ## Run on Windows 11 with Docker Desktop
 
@@ -33,7 +62,6 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-test.txt
 $env:DATABASE_URL = "postgresql://USER:PASSWORD@127.0.0.1:5432/slotpilot_test"
-$env:ORGANIZER_ID = "00000000-0000-0000-0000-000000000001"
 $env:API_TOKEN = python -c "import secrets;print(secrets.token_hex(32))"
 python -m alembic upgrade head
 python -m pytest -q
@@ -47,7 +75,7 @@ Run python smoke.py in a second terminal with the same API_TOKEN. It books a dem
 
 1. **Database** — Read db/versions in revision order, then run python -m pytest -q tests/test_schema.py. One meeting has a reservation per participant. The exclusion constraint rejects rows where the same person has overlapping active time ranges. The interval includes the start and excludes the end, so 15:00–15:45 and 15:45–16:00 can coexist. A deferred foreign key allows the appointment to be inserted first and requires an organizer reservation by commit.
 2. **Scheduling** — Read slotpilot/scheduling.py alongside tests/test_scheduling.py. The service converts aware times to UTC, locks participants in stable order, inserts the appointment and reservations in one transaction, then returns the stored record. A failed move rolls back the meeting and every reservation. Cancellation keeps history and releases the slot. The API and future MCP adapter must call these same functions.
-3. **HTTP** — Read slotpilot/api.py, tests/test_api.py and smoke.py. The server maps a bearer token to a fixed organizer. POST /appointments creates a meeting. GET, PATCH and DELETE /appointments/{id} fetch, move and cancel it. Missing or invalid tokens return 401, inaccessible meetings 404, conflicts 409 and invalid inputs 422. GET /health checks the process. GET /ready checks the database and organizer. The pool allows eight connections per process.
+3. **HTTP** — Read slotpilot/api.py, tests/test_api.py and smoke.py. The server looks up each key digest to identify its organizer. POST /appointments creates a meeting. GET, PATCH and DELETE /appointments/{id} fetch, move and cancel it. Missing or invalid tokens return 401, inaccessible meetings 404, conflicts 409 and invalid inputs 422. GET /health checks the process. GET /ready checks the schema and presence of a key. The pool allows eight connections per process.
 
 Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The organizer is added automatically.
 
@@ -62,21 +90,8 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 
 **Mentor exercise** — Book an adjacent meeting, then try moving the first into the second. After the 409, fetch the first appointment and verify it still begins at 09:30 UTC. Explain why checking availability before inserting would allow two clients to see the same free slot. Read tests/test_race.py for a simultaneous 20-connection example.
 
-## Verification and boundaries
+## Verification
 
-On December 17, 2026, a clean Linux Python 3.12 environment with PostgreSQL 16.2 passed 15 tests. The breakdown was 5 schema, 5 scheduling, 4 HTTP adapter and 1 concurrent booking test. The race used 20 independent PostgreSQL connections, two organizers and one shared guest. One booking committed, 19 conflicted and exactly two reservations remained. This is a correctness test, not a throughput benchmark.
+36 tests passed with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
 
-Alembic upgrade, downgrade to base and re-upgrade succeeded on a disposable database. Seeding twice succeeded. Live Uvicorn smoke responses were 200, 201, 200, 409, 200 and 200. Ruff passed. Starlette emitted a deprecation warning for the HTTPX test client. Docker Compose YAML parsed, but Docker execution and Windows commands remain unverified.
-
-Review identified missing organizer coverage for direct database writes and UTC conversion overflow. Migration 0002 and regression tests address both. Runtime SQL uses bound parameters. SQLAlchemy drives Alembic, while the service uses pooled psycopg and fixed SQL. There is no arbitrary SQL endpoint.
-
-**Before public deployment** replace demo identity and database owner permissions with individual authentication and least-privilege roles. Add rate limiting, audit records and idempotency. A repeated booking currently receives a scheduling conflict, not replay of the original response.
-
-## Remaining phases
-
-- Phase 2 adds listing, membership changes, availability and alternatives, with scheduling and API tests.
-- Phase 3 exposes the same operations through MCP and checks REST/MCP parity.
-- Phase 4 adds the bounded agent loop, persistent conversation state, tool traces, database access restrictions and validation.
-- Phase 5 adds end-to-end evaluations, full Compose stack and verified public endpoints.
-
-[Read the Phase 1 engineering report](docs/SlotPilot-Phase1-Report.md)
+Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes MCP, agent memory and execution, rate limiting, scoped participant access, least-privilege database roles, audit logging, receipt retention policy and deployment.
