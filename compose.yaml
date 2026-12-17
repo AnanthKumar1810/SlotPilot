@@ -27,6 +27,22 @@ services:
       API_TOKEN: ${API_TOKEN:?Set API_TOKEN}
     command: ["sh", "-ec", "python -m alembic upgrade head && python -m slotpilot.seed && exec python -m uvicorn slotpilot.api:app --host 0.0.0.0 --port 8000"]
     ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+  mcp:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@db:5432/slotpilot
+    command: ["python", "-m", "uvicorn", "slotpilot.mcp_server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
+    ports: ["127.0.0.1:8001:8001"]
   test-db:
     <<: *postgres
     profiles: [test]

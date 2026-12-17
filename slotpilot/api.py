@@ -1,6 +1,5 @@
 """Multi-organizer HTTP adapter."""
 
-import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
@@ -9,51 +8,22 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import OperationalError
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from . import access, members
 from . import scheduling as service
 from .availability import availability
-
-
-class Interval(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    starts_at: AwareDatetime
-    ends_at: AwareDatetime
-
-
-class Booking(Interval):
-    title: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00]+$")
-    member_ids: list[UUID] = Field(default_factory=list, max_length=50)
-
-
-class Appointment(Booking):
-    id: UUID
-    organizer_id: UUID
-    cancelled: bool
+from .database import connection_pool
+from .schemas import Appointment, Booking, Interval, Member, Options, Window
 
 
 @asynccontextmanager
 async def lifespan(app):
-    with ConnectionPool(
-        os.environ["DATABASE_URL"],
-        min_size=1,
-        max_size=8,
-        timeout=4,
-        open=False,
-        kwargs={
-            "row_factory": dict_row,
-            "connect_timeout": 3,
-            "options": "-c statement_timeout=5000 -c timezone=UTC",
-        },
-    ) as pool:
+    with connection_pool() as pool:
         app.state.pool = pool
         yield
 
 
-app = FastAPI(title="SlotPilot", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="SlotPilot", version="0.3.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -104,22 +74,6 @@ def ready(request: Request):
 
 User = Annotated[UUID, Depends(actor)]
 Key = Annotated[str | None, Header(alias="Idempotency-Key")]
-
-
-class Member(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    member_id: UUID
-
-
-class Window(Interval):
-    member_ids: list[UUID] = Field(default_factory=list, max_length=50)
-    duration_minutes: int = Field(default=30, strict=True, ge=1, le=1440)
-    limit: int = Field(default=5, strict=True, ge=1, le=20)
-
-
-class Options(BaseModel):
-    available: bool
-    slots: list[Interval]
 
 
 @app.post("/appointments", status_code=201)

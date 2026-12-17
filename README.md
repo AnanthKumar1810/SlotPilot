@@ -1,8 +1,14 @@
-# SlotPilot 0.2 · Phase 2 local development
+# SlotPilot 0.3 · REST and MCP scheduling
 
 This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0003 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
 
-## New operations
+## Phase 3 quick start
+
+Use the [Phase 3 engineering report](docs/SlotPilot-Phase3-Report.md) for all nine tools, their REST equivalents, review findings and test results. The local REST documentation is at http://127.0.0.1:8000/docs and the Streamable HTTP endpoint is http://127.0.0.1:8001/mcp. Both use the same bearer credentials. The MCP endpoint requires an MCP client.
+
+After the setup below, run `python -m slotpilot.demo` on the host with project dependencies installed and API_TOKEN set. It creates a meeting through REST, retries it through MCP and verifies the cancellation across both interfaces. It leaves a cancelled record.
+
+## Scheduling operations
 
 | Operation | Behavior |
 |---|---|
@@ -38,8 +44,8 @@ In PowerShell, open the extracted SlotPilot directory. Generate two independent 
 ```powershell
 $env:DB_PASSWORD = python -c "import secrets;print(secrets.token_hex(24))"
 $env:API_TOKEN = python -c "import secrets;print(secrets.token_hex(32))"
-docker compose up --build -d api
-docker compose logs api
+docker compose up --build -d api mcp
+docker compose logs api mcp
 Invoke-RestMethod http://127.0.0.1:8000/ready
 python smoke.py
 ```
@@ -69,12 +75,18 @@ python -m slotpilot.seed
 python -m uvicorn slotpilot.api:app
 ```
 
-Run python smoke.py in a second terminal with the same API_TOKEN. It books a demo meeting, checks a conflict, moves the meeting and cancels it. It leaves a cancelled record. Use only on local demo data. Alembic downgrade to base deletes the tables and is only for disposable databases.
+For direct setup, open another terminal with the same virtual environment and DATABASE_URL. Start the MCP service with the following command.
+
+```powershell
+python -m uvicorn slotpilot.mcp_server:create_app --factory --host 127.0.0.1 --port 8001
+```
+
+Run python smoke.py in a separate terminal with the same API_TOKEN. It books a demo meeting, checks a conflict, moves the meeting and cancels it. It leaves a cancelled record. Use only on local demo data. Alembic downgrade to base deletes the tables and is only for disposable databases.
 
 ## Learn the backend in three passes
 
 1. **Database** — Read db/versions in revision order, then run python -m pytest -q tests/test_schema.py. One meeting has a reservation per participant. The exclusion constraint rejects rows where the same person has overlapping active time ranges. The interval includes the start and excludes the end, so 15:00–15:45 and 15:45–16:00 can coexist. A deferred foreign key allows the appointment to be inserted first and requires an organizer reservation by commit.
-2. **Scheduling** — Read slotpilot/scheduling.py alongside tests/test_scheduling.py. The service converts aware times to UTC, locks participants in stable order, inserts the appointment and reservations in one transaction, then returns the stored record. A failed move rolls back the meeting and every reservation. Cancellation keeps history and releases the slot. The API and future MCP adapter must call these same functions.
+2. **Scheduling** — Read slotpilot/scheduling.py alongside tests/test_scheduling.py. The service converts aware times to UTC, locks participants in stable order, inserts the appointment and reservations in one transaction, then returns the stored record. A failed move rolls back the meeting and every reservation. Cancellation keeps history and releases the slot. The REST and MCP adapters call these same functions.
 3. **HTTP** — Read slotpilot/api.py, tests/test_api.py and smoke.py. The server looks up each key digest to identify its organizer. POST /appointments creates a meeting. GET, PATCH and DELETE /appointments/{id} fetch, move and cancel it. Missing or invalid tokens return 401, inaccessible meetings 404, conflicts 409 and invalid inputs 422. GET /health checks the process. GET /ready checks the schema and presence of a key. The pool allows eight connections per process.
 
 Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The organizer is added automatically.
@@ -92,6 +104,6 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 
 ## Verification
 
-36 tests passed with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
+47 tests passed, including 11 protocol tests, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
 
-Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes MCP, agent memory and execution, rate limiting, scoped participant access, least-privilege database roles, audit logging, receipt retention policy and deployment.
+Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes agent memory and execution, rate limiting, scoped participant access, least-privilege database roles, audit logging, receipt retention policy and deployment.
