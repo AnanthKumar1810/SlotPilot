@@ -1,0 +1,50 @@
+name: slotpilot
+x-postgres: &postgres
+  image: postgres:16
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U slotpilot -d $$POSTGRES_DB"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+services:
+  db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: slotpilot
+      POSTGRES_USER: slotpilot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes:
+      - data:/var/lib/postgresql/data
+  api:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@db:5432/slotpilot
+      ORGANIZER_ID: "00000000-0000-0000-0000-000000000001"
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN}
+    command: ["sh", "-ec", "python -m alembic upgrade head && python -m slotpilot.seed && exec python -m uvicorn slotpilot.api:app --host 0.0.0.0 --port 8000"]
+    ports: ["127.0.0.1:8000:8000"]
+  test-db:
+    <<: *postgres
+    profiles: [test]
+    tmpfs: [/var/lib/postgresql/data]
+    environment:
+      POSTGRES_DB: slotpilot_test
+      POSTGRES_USER: slotpilot
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: tests
+    depends_on:
+      test-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@test-db:5432/slotpilot_test
+volumes:
+  data: {}
