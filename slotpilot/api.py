@@ -1,3 +1,5 @@
+import os
+
 """Multi-organizer HTTP adapter."""
 
 from contextlib import asynccontextmanager
@@ -9,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import OperationalError
 
-from . import access, members
+from . import access, guardrails, members
 from . import scheduling as service
 from .availability import availability
 from .database import connection_pool
@@ -18,12 +20,16 @@ from .schemas import Appointment, Booking, Interval, Member, Options, Window
 
 @asynccontextmanager
 async def lifespan(app):
-    with connection_pool() as pool:
+    with (
+        connection_pool() as pool,
+        connection_pool(os.getenv("READER_DATABASE_URL")) as reader,
+    ):
+        app.state.reader = reader
         app.state.pool = pool
         yield
 
 
-app = FastAPI(title="SlotPilot", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="SlotPilot", version="0.5.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -162,3 +168,12 @@ def remove(
 def check(request: Request, body: Window, user: User) -> Options:
     """Check the entire window and suggest free intervals within it."""
     return run(request, availability, user, **body.model_dump())
+
+
+@app.get("/reports/{report}")
+def report_data(request: Request, user: User, report: str, limit: int = 50):
+    try:
+        with request.app.state.reader.connection() as conn:
+            return guardrails.run_report(conn, user, report, limit)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

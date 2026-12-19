@@ -4,9 +4,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 
-def connection_pool():
+def connection_pool(url=None):
     return ConnectionPool(
-        os.environ["DATABASE_URL"],
+        url or os.environ["DATABASE_URL"],
         min_size=1,
         max_size=8,
         timeout=4,

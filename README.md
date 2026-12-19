@@ -1,10 +1,10 @@
-# SlotPilot 0.4 · Scheduling agent, REST and MCP
+# SlotPilot 0.5 · Scheduling agent, REST and MCP
 
-This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0003 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
+This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0004 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
 
 ## Phase 4 quick start
 
-The [agent walkthrough](docs/SlotPilot-Phase4-Report.md) covers the chat API, exact example commands, provider settings, approval and verification. The agent runs at http://127.0.0.1:8002/docs and calls the MCP server. Local mode uses a limited command grammar. An optional OpenAI-compatible model can select tools and propose changes. Conversation state lasts one request.
+The [agent walkthrough](docs/SlotPilot-Phase4-Report.md) covers the chat API, exact example commands, provider settings, approval and verification. The agent runs at http://127.0.0.1:8002/docs and calls the MCP server. Local mode uses a limited command grammar. An optional OpenAI-compatible model can select tools and propose changes. Return the session_id on follow-up requests. See the [Phase 5 memory and guardrail report](docs/SlotPilot-Phase5-Report.md).
 
 Start the services below. With the requirements installed on the host, run `python -m slotpilot.agent_demo` from this directory with API_TOKEN set. It books a meeting, asks for the same slot, checks alternatives and cancels the original booking. Use a trusted demo calendar.
 
@@ -87,7 +87,7 @@ For direct setup, open another terminal with the same virtual environment and DA
 python -m uvicorn slotpilot.mcp_server:create_app --factory --host 127.0.0.1 --port 8001
 ```
 
-Start the agent in another activated terminal. No database credentials are required in that process.
+Start the agent in another activated terminal. Set DATABASE_URL for conversation storage in that process.
 
 ```powershell
 python -m uvicorn slotpilot.agent:app --host 127.0.0.1 --port 8002
@@ -116,6 +116,6 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 
 ## Verification
 
-73 tests passed, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
+89 tests passed, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
 
-Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes persistent agent memory, rate limiting, scoped participant access, least-privilege database roles, audit logging, receipt retention policy and deployment.
+Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes rate limiting, scoped participant access, least-privilege database roles, receipt retention policy and deployment.

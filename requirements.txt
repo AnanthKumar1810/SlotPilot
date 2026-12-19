@@ -9,3 +9,4 @@ mcp==1.30.0
 httpx==0.28.1
 jsonschema==4.26.0
 tzdata>=2025.2
+sqlglot==30.41.0

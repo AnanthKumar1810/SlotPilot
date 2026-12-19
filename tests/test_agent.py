@@ -104,8 +104,15 @@ def test_model_proposal_requires_exact_approval(clients, monkeypatch):
     preview = ask(client, BOOK)
     assert preview["status"] == "confirm"
     assert (
-        ask(client, BOOK, approval={"tool": "cancel_appointment"})["status"]
-        == "confirm"
+        client.post(
+            CHAT,
+            json={
+                "message": BOOK,
+                "request_id": preview["request_id"],
+                "approval": {"tool": "cancel_appointment"},
+            },
+        ).status_code
+        == 409
     )
     assert rest.get("/appointments").json() == []
     args = {"request_id": preview["request_id"], "approval": preview["proposal"]}

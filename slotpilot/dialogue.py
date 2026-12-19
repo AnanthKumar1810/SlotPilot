@@ -1,0 +1,109 @@
+"""Resolve one fresh, owner-scoped follow-up into an explicit planner request."""
+
+import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from .local_plan import _ID, _WHEN, local_plan
+
+IST = ZoneInfo("Asia/Kolkata")
+TTL = timedelta(minutes=15)
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+CHOICES = {"first": 0, "second": 1, "third": 2, "1": 0, "2": 1, "3": 2}
+MOVE = re.compile(
+    r"(?:move|reschedule) it (?:to )?([a-z]+|\d{4}-\d{2}-\d{2}) "
+    r"at (\d{1,2}(?::\d\d)? ?[ap]m)(?: for ([1-9]\d{0,3}) (?:min|minute)s?)?"
+)
+
+
+def _time(value):
+    stamp = datetime.fromisoformat(value)
+    if stamp.utcoffset() is None:
+        raise ValueError("Missing appointment timezone")
+    return stamp.astimezone(IST)
+
+
+def _select(pending, index, now):
+    slot = pending["slots"][index]
+    start, end = _time(slot["starts_at"]), _time(slot["ends_at"])
+    minutes = pending["duration_minutes"]
+    if (
+        start <= now
+        or start.second
+        or start.microsecond
+        or end - start != timedelta(minutes=minutes)
+    ):
+        raise ValueError("Slot is stale or cannot be represented exactly")
+    # Re-enter the booking path. A suggestion never reserves the time.
+    return f"{pending['action']} {start:%Y-%m-%d} at {start:%I:%M %p} for {minutes} minutes"
+
+
+def _move(match, active, now):
+    day, clock, minutes = match.groups()
+    if day in DAYS:
+        delta = (DAYS.index(day) - now.weekday()) % 7 or 7
+        day = (now.date() + timedelta(days=delta)).isoformat()
+    if not minutes:
+        elapsed = _time(active["ends_at"]) - _time(active["starts_at"])
+        count, remainder = divmod(elapsed, timedelta(minutes=1))
+        if remainder or not 1 <= count <= 1440:
+            raise ValueError("Supply an explicit duration")
+        minutes = str(count)
+    return f"Reschedule {active['id']} {day} at {clock.upper()} for {minutes} minutes"
+
+
+def resolve(message: str, state: dict, now: datetime) -> str:
+    """Never substitute context into a compound, ambiguous or expired request."""
+    text = " ".join(message.lower().split()).removesuffix(".")
+    now = now.astimezone(IST)
+    try:
+        if _time(state["expires_at"]) <= now:
+            return message
+        choice = re.fullmatch(
+            r"(?:book |choose |take )?(?:the )?(first|second|third|[123])(?: one| slot)?",
+            text,
+        )
+        if choice:
+            return _select(state["pending"], CHOICES[choice[1]], now)
+        active = state["active"]
+        if active["cancelled"] or not re.fullmatch(_ID, active["id"]):
+            return message
+        if text in ("cancel it", "get it") or re.fullmatch(
+            rf"(?:add {_ID} to|remove {_ID} from) it", text
+        ):
+            return text[:-2] + active["id"]
+        move = MOVE.fullmatch(text)
+        if move:
+            return _move(move, active, now)
+    except (KeyError, IndexError, ValueError, TypeError, OverflowError):
+        return message
+    return message
+
+
+def update(state: dict, message: str, response: dict, now: datetime) -> dict:
+    """Only verified appointments or the immediately preceding offer can be referenced."""
+    if response.get("status") == "confirm":
+        return dict(state)
+    if response.get("status") != "completed":
+        return {}
+    now = now.astimezone(IST)
+    expiry = (now + TTL).isoformat()
+    result = response.get("result") or {}
+    if result.get("id") and result.get("cancelled") is False:
+        return {"active": dict(result), "expires_at": expiry}
+    text = " ".join(message.split()).removesuffix(".")
+    match = _WHEN.fullmatch(text)
+    if not (match and text.lower().startswith("book ") and result.get("slots")):
+        return {}
+    # Retain only a valid booking request, never a free-form title from a tool result.
+    plan = local_plan(text, {"check_availability": {}}, [], now)
+    if plan.get("tool") != "check_availability":
+        return {}
+    return {
+        "pending": {
+            "action": match["action"],
+            "slots": result["slots"][:3],
+            "duration_minutes": plan["arguments"]["duration_minutes"],
+        },
+        "expires_at": expiry,
+    }
