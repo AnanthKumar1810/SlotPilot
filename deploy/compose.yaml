@@ -1,0 +1,54 @@
+name: slotpilot-edge
+x-db: &db "postgresql://slotpilot:${DB_PASSWORD:?required}@db:5432/slotpilot"
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: slotpilot
+      POSTGRES_USER: slotpilot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?required}
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U slotpilot -d slotpilot"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+  provision:
+    profiles: [setup]
+    build: {context: .., target: gateway}
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["python", "-m", "deploy.provision"]
+    environment:
+      DATABASE_URL: *db
+      API_PASSWORD: ${API_PASSWORD:?required}
+      READER_PASSWORD: ${READER_PASSWORD:?required}
+      AGENT_PASSWORD: ${AGENT_PASSWORD:?required}
+  web:
+    build: {context: .., target: gateway}
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: *db
+      API_DATABASE_URL: postgresql://sp_api:${API_PASSWORD:?required}@db:5432/slotpilot
+      READER_DATABASE_URL: postgresql://sp_reader:${READER_PASSWORD:?required}@db:5432/slotpilot
+      AGENT_DATABASE_URL: postgresql://sp_agent:${AGENT_PASSWORD:?required}@db:5432/slotpilot
+      API_TOKEN: ${API_TOKEN:?required}
+      AGENT_MODEL: ${AGENT_MODEL:-}
+      AGENT_MODEL_URL: ${AGENT_MODEL_URL:-}
+      AGENT_MODEL_KEY: ${AGENT_MODEL_KEY:-}
+    restart: unless-stopped
+  ingress:
+    image: caddy:2-alpine
+    depends_on: [web]
+    ports: ["80:80","443:443"]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set the public domain}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+    restart: unless-stopped
+volumes:
+  postgres: {}
+  tls: {}

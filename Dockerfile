@@ -16,3 +16,8 @@ RUN python -m pip install --no-cache-dir -r requirements-test.txt
 COPY tests tests
 USER 10001
 CMD ["sh","-ec","python -m alembic upgrade head && python -m pytest -p no:cacheprovider -q"]
+
+FROM runtime AS gateway
+COPY deploy/*.py deploy/
+COPY database/grants.sql database/
+CMD ["python","-m","deploy.entrypoint"]

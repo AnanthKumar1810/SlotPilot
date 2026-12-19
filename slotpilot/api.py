@@ -1,7 +1,6 @@
-import os
-
 """Multi-organizer HTTP adapter."""
 
+import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
@@ -29,7 +28,7 @@ async def lifespan(app):
         yield
 
 
-app = FastAPI(title="SlotPilot", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="SlotPilot", version="0.8.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -37,7 +36,7 @@ def actor(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ):
-    if credentials:
+    if credentials and len(request.headers.getlist("authorization")) == 1:
         user = run(request, access.identify, credentials.credentials)
         if user:
             return user

@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/slotpilot.yml'
       - 'compose.yaml'
+      - 'deploy/**'
+      - 'database/grants.sql'
       - 'Dockerfile'
       - 'slotpilot/**'
       - 'db/**'
@@ -76,3 +78,25 @@ jobs:
         with:
           name: live-model-result
           path: live-model.json
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify gateway with restricted roles
+        run: |
+          set -euo pipefail
+          for name in DB_PASSWORD API_PASSWORD READER_PASSWORD AGENT_PASSWORD API_TOKEN; do
+            export "$name=$(openssl rand -hex 32)"
+          done
+          export PUBLIC_HOST=localhost BASE_URL=http://127.0.0.1:10000
+          export COMPOSE_FILE=deploy/compose.yaml
+          docker compose --profile setup run --build --rm provision
+          docker compose run -d --build --name gateway-test -p 127.0.0.1:10000:10000 web
+          for attempt in 1 2; do
+            curl -fsS --retry 30 --retry-connrefused --retry-delay 2 "$BASE_URL/ready"
+            docker exec -e BASE_URL gateway-test python -m deploy.verify
+            if [ "$attempt" = 1 ]; then docker restart gateway-test; fi
+          done

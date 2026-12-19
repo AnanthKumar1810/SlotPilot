@@ -1,0 +1,212 @@
+"""Single-container launcher. Run python -m deploy.entrypoint at repository root."""
+
+import asyncio
+import os
+import subprocess
+import sys
+from contextlib import asynccontextmanager
+from urllib.parse import quote
+
+import httpx
+import psycopg
+import uvicorn
+from alembic import command
+from alembic.config import Config
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, StreamingResponse
+from starlette.routing import Route
+
+from slotpilot.access import provision
+
+SERVICES = {
+    8000: "slotpilot.api:app",
+    8001: "slotpilot.mcp_server:create_app",
+    8002: "slotpilot.agent:app",
+}
+LIMIT = 131072
+
+
+def bootstrap():
+    url = os.environ["DATABASE_URL"]
+    token = os.environ.pop("API_TOKEN")
+    # A transaction lock on a dedicated connection also serializes rolling starts.
+    with psycopg.connect(url, connect_timeout=10) as db:
+        db.execute("SET LOCAL lock_timeout='60s'")
+        db.execute("SELECT pg_advisory_xact_lock(7092154501)")
+        command.upgrade(Config("alembic.ini"), "head")
+        if db.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone():
+            return
+        for n, name in enumerate(("organizer", "rahul", "priya"), 1):
+            db.execute(
+                """INSERT INTO users(id,email,timezone) VALUES (%s,%s,'Asia/Kolkata')
+                ON CONFLICT (id) DO NOTHING""",
+                (f"00000000-0000-0000-0000-00000000000{n}", f"{name}@example.org"),
+            )
+        provision(db, "00000000-0000-0000-0000-000000000001", token)
+
+
+def start(port, target):
+    # Never propagate the full host environment or the bootstrap key.
+    keep = [
+        "PATH",
+        "LANG",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONUNBUFFERED",
+        "SSL_CERT_FILE",
+    ]
+    if port == 8000:
+        keep.append("READER_DATABASE_URL")
+    if port == 8002:
+        keep.extend(["AGENT_MODEL", "AGENT_MODEL_URL", "AGENT_MODEL_KEY"])
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    key = "AGENT_DATABASE_URL" if port == 8002 else "API_DATABASE_URL"
+    env["DATABASE_URL"] = os.getenv(key) or os.environ["DATABASE_URL"]
+    args = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        target,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--no-access-log",
+        "--no-proxy-headers",
+        "--ws",
+        "none",
+    ]
+    if port == 8001:
+        args.append("--factory")
+    return subprocess.Popen(args, env=env)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    children = []
+    try:
+        for port, target in SERVICES.items():
+            children.append(start(port, target))
+        app.state.children = children
+        async with httpx.AsyncClient(
+            trust_env=False, timeout=httpx.Timeout(60, connect=3)
+        ) as client:
+            app.state.client = client
+            for _ in range(240):
+                if any(p.poll() is not None for p in children):
+                    raise RuntimeError("A SlotPilot service failed during startup")
+                try:
+                    responses = await asyncio.gather(
+                        client.get("http://127.0.0.1:8000/ready"),
+                        client.post("http://127.0.0.1:8001/mcp"),
+                        client.get("http://127.0.0.1:8002/health"),
+                    )
+                    if [r.status_code for r in responses] == [200, 401, 200]:
+                        break
+                except httpx.TransportError:
+                    pass
+                await asyncio.sleep(0.25)
+            else:
+                raise RuntimeError("SlotPilot services did not become ready")
+            yield
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+        for child in children:
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+async def proxy(request: Request):
+    if any(child.poll() is not None for child in request.app.state.children):
+        return JSONResponse({"detail": "Service unavailable"}, 503)
+    path = request.scope["path"]
+    port = 8001 if path == "/mcp" else 8002 if path.startswith("/agent/") else 8000
+    origins = request.headers.getlist("origin")
+    host = request.headers.get("host", "")
+    if port == 8001 and origins:
+        expected = "https://" + host
+        if host.startswith(("localhost:", "127.0.0.1:")):
+            expected = "http://" + host
+        if origins != [expected]:
+            return JSONResponse({"detail": "Invalid origin"}, 403)
+    # Build from a fixed loopback origin. Never forward an external Host,
+    # forwarded-* headers, cookies or hop headers.
+    allowed = {
+        "accept",
+        "authorization",
+        "content-type",
+        "idempotency-key",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "last-event-id",
+    }
+    headers = [(k, v) for k, v in request.headers.items() if k.lower() in allowed]
+    if len(request.headers.getlist("authorization")) > 1:
+        return JSONResponse({"detail": "Ambiguous credentials"}, 401)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > LIMIT:
+            return JSONResponse({"detail": "Request too large"}, 413)
+        body.extend(chunk)
+    url = httpx.URL(
+        f"http://127.0.0.1:{port}" + quote(path, safe="/"),
+        query=request.scope["query_string"] or None,
+    )
+    client = request.app.state.client
+    upstream = client.build_request(
+        request.method, url, headers=headers, content=bytes(body)
+    )
+    try:
+        response = await client.send(upstream, stream=True)
+    except httpx.TransportError:
+        return JSONResponse({"detail": "Upstream unavailable"}, 503)
+
+    async def chunks():
+        try:
+            async for chunk in response.aiter_bytes():
+                yield chunk
+        finally:
+            await response.aclose()
+
+    fields = {
+        "content-type",
+        "www-authenticate",
+        "mcp-session-id",
+        "mcp-protocol-version",
+        "allow",
+        "retry-after",
+    }
+    outgoing = {k: v for k, v in response.headers.items() if k.lower() in fields}
+    outgoing["Cache-Control"] = "no-store"
+    return StreamingResponse(
+        chunks(), status_code=response.status_code, headers=outgoing
+    )
+
+
+def main():
+    port = int(os.getenv("PORT", "10000"))
+    if port in SERVICES or not 0 < port <= 65535:
+        raise ValueError("Select a public PORT other than 8000, 8001 and 8002")
+    bootstrap()
+    app = Starlette(
+        routes=[
+            Route(
+                "/{path:path}",
+                proxy,
+                methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+            )
+        ],
+        lifespan=lifespan,
+    )
+    uvicorn.run(
+        app, host="0.0.0.0", port=port, proxy_headers=False, access_log=False, ws="none"
+    )
+
+
+if __name__ == "__main__":
+    main()
