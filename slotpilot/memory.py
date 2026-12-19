@@ -91,6 +91,8 @@ def begin(conn, actor, session_id, request_id, message, approval=None):
                 or not last["fresh"]
             ):
                 raise Conflict("Approval is missing, changed or outdated")
+            if response.get("target") is not None:
+                row["state"]["approved_target"] = response["target"]
         elif approval is not None:
             raise Conflict("Approval needs the original request ID")
         if conn.execute(

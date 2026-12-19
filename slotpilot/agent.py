@@ -30,7 +30,7 @@ async def lifespan(app):
         yield
 
 
-app = FastAPI(title="SlotPilot Agent", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="SlotPilot Agent", version="0.6.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -106,6 +106,7 @@ async def chat(body: Chat, request: Request, user: Caller):
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
     message = dialogue.resolve(body.message, state, now)
     run = Run(body.model_copy(update={"message": message}))
+    run.previous = state.pop("approved_target", None)
     try:
         result = await execute(run, auth)
     except HTTPException as exc:

@@ -4,13 +4,13 @@ import asyncio
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from . import planner
+from . import access, planner
 from .schemas import Appointment, Interval
 
 WRITES = {
@@ -22,6 +22,25 @@ WRITES = {
 }
 READS = {"get_appointment", "list_appointments", "check_availability", "suggest_slots"}
 MAX_STEPS = 5
+
+
+def approved_tool(tool):
+    # Annotations are an additional check, never a source of authorization.
+    policy = tool.annotations
+    if not policy or policy.openWorldHint is not False:
+        return False
+    if tool.name in READS:
+        return policy.readOnlyHint is True
+    destructive = tool.name in {
+        "cancel_appointment",
+        "reschedule_appointment",
+        "remove_member",
+    }
+    return (
+        tool.name in WRITES
+        and policy.readOnlyHint is False
+        and policy.destructiveHint is destructive
+    )
 
 
 def verified(name, args, receipt, record):
@@ -96,6 +115,7 @@ class Run:
         self.request = request
         self.trace = []
         self.pending = False
+        self.previous = None
         self.model = bool(
             os.getenv("AGENT_MODEL", "").strip()
             and os.getenv("AGENT_MODEL_URL", "").strip()
@@ -144,7 +164,7 @@ class Run:
         tools = {
             t.name: {"description": t.description, "inputSchema": t.inputSchema}
             for t in catalog.tools
-            if t.name in READS | WRITES.keys()
+            if approved_tool(t)
         }
         self.trace.append({"discovered": len(tools)})
         history = []
@@ -152,7 +172,10 @@ class Run:
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
         for _ in range(MAX_STEPS):
             try:
-                decision = await planner.plan(self.request.message, tools, history, now)
+                # memory.begin has already matched any approval to the stored turn.
+                decision = self.request.approval or await planner.plan(
+                    self.request.message, tools, history, now
+                )
             except ValueError:
                 return self.answer(
                     "failed", "Planner unavailable or returned an invalid decision."
@@ -177,14 +200,18 @@ class Run:
             if name not in tools or not isinstance(args, dict):
                 return self.answer("failed", "No supported tool was selected.")
             schema = tools[name]["inputSchema"] | {"additionalProperties": False}
-            if "idempotency_key" in args or not Draft202012Validator(
+            if {"idempotency_key", "expected_version"}.intersection(
+                args
+            ) or not Draft202012Validator(
                 schema, format_checker=FormatChecker()
             ).is_valid(args):
                 return self.answer(
                     "clarify",
                     "Please check the meeting ID, participants and timestamps.",
                 )
-            if not grounded(self.request.message, args, history):
+            if not self.request.approval and not grounded(
+                self.request.message, args, history
+            ):
                 return self.answer(
                     "clarify", "Please provide the exact meeting and guest UUIDs."
                 )
@@ -200,12 +227,83 @@ class Run:
                     return self.answer(
                         "failed", "Cannot verify changes with this server."
                     )
+                if self.model and name == "book_appointment":
+                    window = {
+                        k: args[k]
+                        for k in ("starts_at", "ends_at", "member_ids")
+                        if k in args
+                    }
+                    if "check_availability" not in tools:
+                        return self.answer("failed", "Preflight tool unavailable.")
+                    check, error = await self.invoke(
+                        session, "check_availability", window
+                    )
+                    if error:
+                        return self.answer(
+                            "failed", "Unable to check the requested time.", code=error
+                        )
+                    if not check["available"]:
+                        if "suggest_slots" not in tools:
+                            return self.answer(
+                                "conflict", "The selected time is unavailable."
+                            )
+                        start = datetime.fromisoformat(window["starts_at"])
+                        elapsed = datetime.fromisoformat(window["ends_at"]) - start
+                        minutes, seconds = divmod(elapsed, timedelta(minutes=1))
+                        if seconds or not 1 <= minutes <= 1440 or start.year == 9999:
+                            return self.answer(
+                                "conflict",
+                                "Choose a new time and whole-minute duration.",
+                            )
+                        slots, error = await self.invoke(
+                            session,
+                            "suggest_slots",
+                            window
+                            | {
+                                "ends_at": (start + timedelta(days=1)).isoformat(),
+                                "duration_minutes": minutes,
+                                "limit": 3,
+                            },
+                        )
+                        if error:
+                            return self.answer(
+                                "failed", "No suggestions available.", code=error
+                            )
+                        return self.answer(
+                            "conflict",
+                            "The requested time was taken. Choose a free slot.",
+                            result=slots,
+                            requested=args,
+                        )
+                if self.model and name != "book_appointment":
+                    target, error = await self.invoke(
+                        session,
+                        "get_appointment",
+                        {"appointment_id": args["appointment_id"]},
+                    )
+                    if error:
+                        return self.answer(
+                            "failed", "Could not verify the target.", code=error
+                        )
+                    if target.get("cancelled"):
+                        return self.answer(
+                            "conflict", "The appointment is unavailable."
+                        )
+                    if self.request.approval and target != self.previous:
+                        return self.answer(
+                            "conflict",
+                            "The appointment changed. Review it again before editing.",
+                        )
+                    self.previous = target
                 if self.model and self.request.approval != decision:
                     return self.answer(
                         "confirm",
                         "Review the proposed action before approving it.",
                         proposal=decision,
+                        target=self.previous,
                     )
+                if self.previous:
+                    args = args | {"expected_version": access.version(self.previous)}
                 self.pending = True
                 args = args | {"idempotency_key": f"agent-{self.request.request_id}"}
             result, error = await self.invoke(session, name, args)
@@ -233,6 +331,16 @@ class Run:
                     "completed", f"{WRITES[name]} {current['title']}.", result=current
                 )
             history.append({"tool": name, "arguments": args, "result": result})
+            if (
+                self.model
+                and name == "list_appointments"
+                and re.fullmatch(
+                    r"list my (?:meetings|appointments)[.!]?",
+                    self.request.message,
+                    re.IGNORECASE,
+                )
+            ):
+                return self.answer("completed", summarize(result), result=result)
             if not self.model and (
                 name != "check_availability"
                 or not self.request.message.lower().startswith("book")

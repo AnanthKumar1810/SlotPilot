@@ -77,6 +77,7 @@ def register(server: FastMCP, execute) -> None:
         starts_at: Timestamp,
         ends_at: Timestamp,
         idempotency_key: Key | None = None,
+        expected_version: str | None = None,
     ) -> CallToolResult:
         """Move a meeting and all its guests to a new interval with explicit UTC offsets."""
         body = Interval(starts_at=starts_at, ends_at=ends_at)
@@ -84,6 +85,7 @@ def register(server: FastMCP, execute) -> None:
             scheduling.reschedule,
             write=True,
             key=idempotency_key,
+            expected_version=expected_version,
             appointment_id=appointment_id,
             **body.model_dump(),
         )
@@ -92,12 +94,14 @@ def register(server: FastMCP, execute) -> None:
     async def cancel_appointment(
         appointment_id: UUID,
         idempotency_key: Key | None = None,
+        expected_version: str | None = None,
     ) -> CallToolResult:
         """Cancel a meeting you organize and release all reservations, preserving history."""
         return await execute(
             scheduling.cancel,
             write=True,
             key=idempotency_key,
+            expected_version=expected_version,
             appointment_id=appointment_id,
         )
 
@@ -106,12 +110,14 @@ def register(server: FastMCP, execute) -> None:
         appointment_id: UUID,
         member_id: UUID,
         idempotency_key: Key | None = None,
+        expected_version: str | None = None,
     ) -> CallToolResult:
         """Add one available guest to an active meeting you organize."""
         return await execute(
             members.add_member,
             write=True,
             key=idempotency_key,
+            expected_version=expected_version,
             appointment_id=appointment_id,
             member_id=member_id,
         )
@@ -121,12 +127,14 @@ def register(server: FastMCP, execute) -> None:
         appointment_id: UUID,
         member_id: UUID,
         idempotency_key: Key | None = None,
+        expected_version: str | None = None,
     ) -> CallToolResult:
         """Remove one guest and release their slot. The organizer cannot be removed."""
         return await execute(
             members.remove_member,
             write=True,
             key=idempotency_key,
+            expected_version=expected_version,
             appointment_id=appointment_id,
             member_id=member_id,
         )

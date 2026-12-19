@@ -8,7 +8,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from .scheduling import Conflict
+from .scheduling import Conflict, NotFound, get
+from .schemas import Appointment
 
 
 def provision(conn, user_id, token):
@@ -44,10 +45,33 @@ def encode(value):
     raise TypeError("Unsupported receipt value")
 
 
+def version(record):
+    snapshot = Appointment.model_validate(record).model_dump(mode="json")
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+
+def _apply(conn, actor, operation, params):
+    expected = params.pop("expected_version", None)
+    if expected is None:
+        return operation(conn, actor, **params)
+    with conn.transaction():
+        uid = params["appointment_id"]
+        if not conn.execute(
+            "SELECT id FROM appointments WHERE id=%s AND organizer_id=%s FOR UPDATE",
+            (uid, actor),
+        ).fetchone():
+            raise NotFound("Appointment not found")
+        if version(get(conn, actor, uid)) != expected:
+            raise Conflict("The appointment has changed since review")
+        return operation(conn, actor, **params)
+
+
 def mutate(conn, actor, key, operation, **params):
     """A successful write and its replay snapshot share one transaction."""
+    if params.get("expected_version") is None:
+        params.pop("expected_version", None)
     if key is None:
-        return operation(conn, actor, **params)
+        return _apply(conn, actor, operation, params)
     if not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", key):
         raise ValueError("Invalid Idempotency-Key")
     request = json.dumps([operation.__name__, params], default=encode, sort_keys=True)
@@ -65,7 +89,7 @@ def mutate(conn, actor, key, operation, **params):
             if old["fingerprint"] != fingerprint:
                 raise Conflict("Idempotency key already used for another request")
             return old["result"]
-        result = operation(conn, actor, **params)
+        result = _apply(conn, actor, operation, params)
         snapshot = json.loads(json.dumps(result, default=encode))
         conn.execute(
             "INSERT INTO receipts(actor,key,fingerprint,result) VALUES (%s,%s,%s,%s)",

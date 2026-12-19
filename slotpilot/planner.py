@@ -64,7 +64,10 @@ def _decision(response, tools, history):
     if name not in tools or not isinstance(arguments, dict):
         raise ValueError
     allowed = tools[name]["inputSchema"].get("properties", {})
-    if set(arguments) - allowed.keys() or "idempotency_key" in arguments:
+    if set(arguments) - allowed.keys() or {
+        "expected_version",
+        "idempotency_key",
+    }.intersection(arguments):
         raise ValueError
     return {"tool": name, "arguments": arguments}
 
@@ -101,7 +104,7 @@ async def plan(
             schema["properties"] = {
                 k: v
                 for k, v in schema.get("properties", {}).items()
-                if k != "idempotency_key"
+                if k not in {"idempotency_key", "expected_version"}
             }
             functions.append(
                 {

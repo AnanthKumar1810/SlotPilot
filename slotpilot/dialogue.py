@@ -84,6 +84,24 @@ def update(state: dict, message: str, response: dict, now: datetime) -> dict:
     """Only verified appointments or the immediately preceding offer can be referenced."""
     if response.get("status") == "confirm":
         return dict(state)
+    if response.get("status") == "conflict" and response.get("requested"):
+        args = response["requested"]
+        title = args["title"]
+        if not re.fullmatch(r"[\w .&'-]{1,200}", title) or " with " in title.lower():
+            return {}
+        guests = ", ".join(args.get("member_ids", []))
+        action = "Book " + title + (" with " + guests if guests else "")
+        duration = (_time(args["ends_at"]) - _time(args["starts_at"])) // timedelta(
+            minutes=1
+        )
+        return {
+            "pending": {
+                "action": action,
+                "duration_minutes": duration,
+                "slots": response["result"]["slots"][:3],
+            },
+            "expires_at": (now + TTL).isoformat(),
+        }
     if response.get("status") != "completed":
         return {}
     now = now.astimezone(IST)

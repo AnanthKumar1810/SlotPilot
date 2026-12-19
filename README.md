@@ -1,6 +1,8 @@
-# SlotPilot 0.5 · Scheduling agent, REST and MCP
+# SlotPilot 0.6 · Scheduling agent, REST and MCP
 
 This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0004 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
+
+See the [Phase 6 model and approval walkthrough](docs/SlotPilot-Phase6-Report.md) for current approval rules and the live provider verification command.
 
 ## Phase 4 quick start
 
@@ -116,6 +118,6 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 
 ## Verification
 
-89 tests passed, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
+93 tests passed, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
 
 Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes rate limiting, scoped participant access, least-privilege database roles, receipt retention policy and deployment.

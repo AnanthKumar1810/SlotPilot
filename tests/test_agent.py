@@ -164,6 +164,7 @@ def test_plan_budget(monkeypatch):
     monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
     tool = SimpleNamespace(
         name="list_appointments",
+        annotations=SimpleNamespace(readOnlyHint=True, openWorldHint=False),
         description="",
         inputSchema={"properties": {"offset": {"type": "integer"}}},
     )
@@ -185,7 +186,7 @@ def test_plan_budget(monkeypatch):
             ]
         ),
     )
-    flow = Run(Chat(message="List my meetings", request_id=uuid4()))
+    flow = Run(Chat(message="Find design meetings", request_id=uuid4()))
     assert asyncio.run(flow.run(session))["status"] == "stopped"
     assert session.call_tool.call_count == 5
 
@@ -227,3 +228,109 @@ def test_model_cannot_claim_write_after_list(clients, monkeypatch):
         ),
     )
     assert ask(client, "Cancel my review")["status"] == "clarify"
+
+
+def test_changed_target_blocks_confirmed_cancel(clients, monkeypatch):
+    client, rest, _ = clients
+    booked = ask(client, BOOK)
+    uid = booked["result"]["id"]
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    plan = AsyncMock(
+        return_value={
+            "tool": "cancel_appointment",
+            "arguments": {"appointment_id": uid},
+        }
+    )
+    monkeypatch.setattr(planner, "plan", plan)
+    sid = booked["session_id"]
+    preview = ask(client, "Cancel it", session_id=sid)
+    assert preview["target"]["id"] == uid
+    path = "/appointments/" + uid
+    assert (
+        rest.patch(
+            path,
+            json={
+                "starts_at": "2036-05-01T09:00:00Z",
+                "ends_at": "2036-05-01T10:00:00Z",
+            },
+        ).status_code
+        == 200
+    )
+    reply = ask(
+        client,
+        "Cancel it",
+        session_id=sid,
+        request_id=preview["request_id"],
+        approval=preview["proposal"],
+    )
+    assert reply["status"] == "conflict"
+    assert not rest.get(path).json()["cancelled"]
+    assert plan.await_count == 1
+
+
+def test_changed_slot_rejected_after_preview(clients, monkeypatch):
+    client, rest, _ = clients
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    args = {
+        "title": "Review",
+        "starts_at": "2035-04-01T10:00:00Z",
+        "ends_at": "2035-04-01T10:30:00Z",
+    }
+    monkeypatch.setattr(
+        planner,
+        "plan",
+        AsyncMock(return_value={"tool": "book_appointment", "arguments": args}),
+    )
+    preview = ask(client, BOOK)
+    assert rest.post("/appointments", json=args).status_code == 201
+    reply = ask(
+        client, BOOK, request_id=preview["request_id"], approval=preview["proposal"]
+    )
+    assert reply["status"] == "conflict"
+    assert len(rest.get("/appointments").json()) == 1
+
+
+def test_annotations_cannot_elevate_permissions():
+    from slotpilot.runtime import approved_tool
+
+    read = SimpleNamespace(
+        readOnlyHint=True, openWorldHint=False, destructiveHint=False
+    )
+    for name in ("untrusted", "cancel_appointment", "book_appointment"):
+        assert not approved_tool(SimpleNamespace(name=name, annotations=read))
+    assert not approved_tool(SimpleNamespace(name="get_appointment", annotations=None))
+
+
+def test_locked_version_guard(conn, users):
+    from datetime import UTC, datetime, timedelta
+
+    from slotpilot import access, scheduling
+
+    owner = users[0]
+    t = datetime(2035, 1, 1, tzinfo=UTC)
+    row = scheduling.book(conn, owner, "Design", t, t + timedelta(hours=1), [])
+    uid = row["id"]
+    scheduling.reschedule(
+        conn, owner, uid, t + timedelta(hours=2), t + timedelta(hours=3)
+    )
+    with pytest.raises(scheduling.Conflict):
+        access.mutate(
+            conn,
+            owner,
+            "stale",
+            scheduling.cancel,
+            appointment_id=uid,
+            expected_version=access.version(row),
+        )
+    current = scheduling.get(conn, owner, uid)
+    assert not current["cancelled"]
+    assert access.mutate(
+        conn,
+        owner,
+        "fresh",
+        scheduling.cancel,
+        appointment_id=uid,
+        expected_version=access.version(current),
+    )["cancelled"]
