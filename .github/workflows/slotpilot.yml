@@ -1,0 +1,78 @@
+name: SlotPilot integration
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/slotpilot.yml'
+      - 'compose.yaml'
+      - 'Dockerfile'
+      - 'slotpilot/**'
+      - 'db/**'
+      - 'tests/**'
+      - 'evaluation/run.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate isolated test credentials
+        run: |
+          echo "API_TOKEN=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: |
+          python -m pip install -r requirements.txt
+          docker compose config -q
+          docker compose --profile test run --build --rm tests
+          docker compose up --build -d --wait --wait-timeout 150 api mcp agent
+          python evaluation/run.py --output acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-planner-acceptance
+          path: acceptance.json
+      - name: Shut down isolated stack
+        if: always()
+        run: docker compose --profile test down --volumes
+  model:
+    needs: compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Local CPU inference on a synthetic calendar
+        run: |
+          set -euo pipefail
+          export API_TOKEN=$(openssl rand -hex 32)
+          export DB_PASSWORD=$(openssl rand -hex 24)
+          export AGENT_MODEL=qwen2.5:1.5b
+          export AGENT_MODEL_URL=http://host.docker.internal:11434/v1/chat/completions
+          python -m pip install -r requirements.txt
+          docker run -d --name inference -p 127.0.0.1:11434:11434 ollama/ollama
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 2 http://localhost:11434/api/tags
+          docker exec inference ollama pull "$AGENT_MODEL"
+          curl -fsS http://localhost:11434/api/generate -d '{"model":"qwen2.5:1.5b","keep_alive":"15m"}'
+          docker network create inference-net
+          docker network connect --alias host.docker.internal inference-net inference
+          printf "services:\n  agent:\n    networks: [default, inference-net]\nnetworks:\n  inference-net:\n    external: true\n" > compose.override.yaml
+          docker compose up --build -d --wait --wait-timeout 150 api mcp agent
+          python live_model_check.py | tee live-model.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-model-result
+          path: live-model.json

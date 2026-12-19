@@ -4,6 +4,8 @@ This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.m
 
 See the [Phase 6 model and approval walkthrough](docs/SlotPilot-Phase6-Report.md) for current approval rules and the live provider verification command.
 
+[Phase 7 acceptance report](docs/SlotPilot-Phase7-Report.md) · [40 recorded service checks](evaluation/local-results.json) · [Run the benchmark](evaluation/README.md)
+
 ## Phase 4 quick start
 
 The [agent walkthrough](docs/SlotPilot-Phase4-Report.md) covers the chat API, exact example commands, provider settings, approval and verification. The agent runs at http://127.0.0.1:8002/docs and calls the MCP server. Local mode uses a limited command grammar. An optional OpenAI-compatible model can select tools and propose changes. Return the session_id on follow-up requests. See the [Phase 5 memory and guardrail report](docs/SlotPilot-Phase5-Report.md).
