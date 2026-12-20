@@ -22,11 +22,14 @@ def transcribe(client, path, key):
             headers={"X-API-Key-ID": key},
             files={"audio_file": ("clip.wav", audio, "audio/wav")},
             data={
-                "language_code": "te-IN",
-                "preferred_language": "te-IN",
+                "model": "prisma-v3.0",
+                "language_code": "indic-auto",
+                "multi_lang_codes": "te-IN,en-IN",
                 "format": "transliterate",
             },
         )
+    if response.is_success:
+        print("Gnani provider HTTP", response.status_code, flush=True)
     response.raise_for_status()
     data = response.json()
     if isinstance(data, dict):

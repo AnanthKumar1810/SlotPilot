@@ -65,7 +65,15 @@ async def voice(request: Request):
         data.extend(chunk)
     try:
         text = await asyncio.to_thread(speech, data, key)
-    except (httpx.HTTPError, ValueError, OSError, wave.Error, EOFError, KeyError):
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        print("Gnani provider HTTP", code, flush=True)
+        return JSONResponse({}, 429 if code == 429 else 502)
+    except httpx.HTTPError as exc:
+        print("Gnani transport", type(exc).__name__, flush=True)
+        return JSONResponse({}, 502)
+    except (ValueError, OSError, wave.Error, EOFError, KeyError) as exc:
+        print("Voice format issue", type(exc).__name__, flush=True)
         return JSONResponse({}, 422)
     return JSONResponse({"text": text}, headers=HEADERS)
 

@@ -157,6 +157,9 @@ def test_voice_review_before_sending(tmp_path, monkeypatch):
         if str(url) == "https://api.vachana.ai/stt/v3":
             assert kwargs["headers"] == {"X-API-Key-ID": "speech-only"}
             assert kwargs["data"]["format"] == "transliterate"
+            assert kwargs["data"]["model"] == "prisma-v3.0"
+            assert kwargs["data"]["language_code"] == "indic-auto"
+            assert kwargs["data"]["multi_lang_codes"] == "te-IN,en-IN"
             reply = {"transcript": "Rahul tho repu afternoon meeting schedule cheyyi."}
         else:
             assert str(url) == "https://calendar.example.org/agent/chat"
