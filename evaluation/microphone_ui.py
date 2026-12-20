@@ -58,6 +58,7 @@ def run():
         };
         setInterval(()=>{const value=document.querySelector('#prompt')?.value;if(value)words.add(value)},40);
         """)
+        page.route("**/review/guest", lambda r: r.fulfill(status=503, body=""))
         page.goto(
             os.getenv("SLOTPILOT_UI_URL", "https://slotpilot-review-5ysi.onrender.com/")
         )

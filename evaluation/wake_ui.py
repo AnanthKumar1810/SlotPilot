@@ -41,7 +41,7 @@ with sync_playwright() as w:
     page.clock.install()
     page.goto("https://review.test/")
     page.click("#voice")
-    assert page.locator("#voice-token").is_editable()
+    assert page.locator("#voice-token").count() == 0
     assert page.locator("input[type=file]").is_disabled()
     page.select_option("#engine", "browser")
     page.click("#hands-free")

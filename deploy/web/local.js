@@ -227,12 +227,21 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
                   "). Check live access or try demo mode.",
               );
             text = (await response.json()).text;
-            // The local decoder is the wake detector. Keep the provider's words.
-            if (match && !wake.test(text)) {
-              text = !local.slice(match.index + match[0].length).trim()
-                ? "hey slot pilot"
-                : "hey slot pilot " +
-                  text.replace(/^hey[, ]+slo[twd]\s*pilot[, .]*/i, "");
+            // Only strip acoustic variants after local wake verification.
+            // Preserve the provider's command, including negations and names.
+            if (match) {
+              const tail = local.slice(match.index + match[0].length).trim();
+              const cleaned = text
+                .replace(wake, " ")
+                .trim()
+                .replace(
+                  /^(?:(?:hey|he['’]?s|hay|hi|a)[, .-]+)?(?:s?lot|slow|slop|slight|slut|slough)[ -]*pilot\b[, .!?-]*/iu,
+                  "",
+                );
+              text =
+                tail && cleaned
+                  ? "hey slot pilot " + cleaned
+                  : "hey slot pilot";
             }
           }
           if (signal.aborted) return;

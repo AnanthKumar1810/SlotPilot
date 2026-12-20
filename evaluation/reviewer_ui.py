@@ -20,6 +20,7 @@ with sync_playwright() as w:
     p.set_default_timeout(5000)
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
+    p.route("**/review/guest", lambda r: r.fulfill(status=503, body=""))
     p.goto("http://127.0.0.1:10000", wait_until="networkidle")
 
     def click(sel):
@@ -166,7 +167,7 @@ with sync_playwright() as w:
         print("Microphone capture, WAV encoding, mock transcription and review passed")
         assert p.evaluate("localStorage.length===0 && sessionStorage.length===0")
         click("#connect")
-        expect(p.locator("#mode")).to_have_text("Demo mode")
+        expect(p.locator("#mode")).to_have_text("Local demo")
         assert not errors, errors
         print(
             "Live mode passed with local MCP + PostgreSQL: auth, search, reject, book, trace, move, cancel, disconnect"

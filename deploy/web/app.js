@@ -598,9 +598,14 @@ async function converse(message, cycle, recovered) {
   if (approve && (!pending || cycle.proposal !== pending)) {
     return "Please ask for a fresh proposal before approving.";
   }
-  if (vague || (pending && words === "cancel it")) {
+  if (
+    vague ||
+    words === "approved change" ||
+    words === "approved the change" ||
+    (pending && words === "cancel it")
+  ) {
     return pending
-      ? "Please say approve change, or reject change."
+      ? "Please say approve the change, or reject change."
       : "What would you like me to schedule?";
   }
   const r = await send(

@@ -165,7 +165,7 @@ async def calendar(request):
 
 PROMPT = """Extract one scheduling intent from English, Telugu, or mixed speech.
 Return ONLY one JSON object. Fields: action (book, find, list, move, cancel, clarify),
-title (meeting title without dates), target (exact existing title for move/cancel),
+title (only when explicitly named, never include the assistant wake phrase), target (exact existing title for move/cancel),
 guests (array of names), date (YYYY-MM-DD), time (HH:MM in 24 hour India time),
 window (morning, afternoon or evening), minutes (positive integer), option (1,2,3),
 question (short clarification only). Omit unknown fields. NEVER invent a date,
@@ -207,7 +207,14 @@ async def plan(g, message):
         )
         result.raise_for_status()
         data = json.loads(result.json()["choices"][0]["message"]["content"])
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get("action") not in (
+        "book",
+        "list",
+        "find",
+        "move",
+        "cancel",
+        "clarify",
+    ):
         raise TypeError
     return data
 
@@ -330,6 +337,8 @@ def decide(g, d):
     title = data.get("title") or (
         "Meeting with " + " and ".join(names) if names else "Meeting"
     )
+    if names and title.casefold() in {"meeting", "call", "appointment"}:
+        title = title.capitalize() + " with " + " and ".join(names)
     if not data.get("date"):
         return ask(
             "When should I schedule "
@@ -409,6 +418,8 @@ async def chat(request):
         or not re.fullmatch("[a-zA-Z0-9-]{1,64}", rid)
     ):
         return error(422, "Use a short request (up to 700 characters).")
+    if time.monotonic() >= g.expiry:
+        return error(401, "Session expired. Reload for a new calendar.")
     if g.busy:
         return error(409, "Wait for the current turn.")
     if sid is not None and sid != g.conversation:
