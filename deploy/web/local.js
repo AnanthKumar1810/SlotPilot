@@ -1,3 +1,4 @@
+import { decision } from "./decision.js";
 import { pcmWav } from "./voice.js";
 
 // Both decoders hear the same PCM. Bias only wake and supported meeting
@@ -159,7 +160,8 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             failure(
               e.name === "NotAllowedError"
                 ? "Allow microphone access in the address bar and retry."
-                : e.name === "NotFoundError" || e.name === "OverconstrainedError"
+                : e.name === "NotFoundError" ||
+                    e.name === "OverconstrainedError"
                   ? "No microphone found. Connect one, or type your request."
                   : e.name === "NotReadableError"
                     ? "The microphone is in use by another app."
@@ -219,6 +221,8 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
               signal: AbortSignal.any([signal, AbortSignal.timeout(26000)]),
               redirect: "error",
             });
+            if (response.status === 422)
+              throw new DOMException("Repeat that phrase", "UnclearSpeech");
             if (response.status === 429)
               throw Error(
                 "Voice limit reached. Continue by typing or try later.",
@@ -244,7 +248,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
                   "",
                 );
               text =
-                tail && cleaned
+                (tail || decision(cleaned)) && cleaned
                   ? "hey slot pilot " + cleaned
                   : "hey slot pilot";
             }
@@ -256,8 +260,14 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           if (!awake() && !match)
             status("Wake phrase missed · Tap to wake", 2200);
         } catch (e) {
-          if (!signal.aborted) failure(e.message);
-          return;
+          if (signal.aborted) return;
+          if (e.name !== "UnclearSpeech") {
+            failure(e.message);
+            return;
+          }
+          status("");
+          this.onunclear();
+          // Continue through the normal decoder reset and queued audio replay.
         }
         if (signal.aborted) return;
         blocks = [];

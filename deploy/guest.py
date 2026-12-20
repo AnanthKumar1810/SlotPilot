@@ -455,14 +455,34 @@ def decide(g, d, message=""):
         v = d.get(k)
         if isinstance(v, str) and v.strip() and len(v) <= 100 and v.isprintable():
             data[k] = v.strip()
-    # Only keep a title the user actually said; the model may copy a calendar title.
+    # Match whole words. A model fragment such as "our" is not a title in "hour".
+    title = data.get("title")
     if (
-        data.get("title")
+        title
         and action in ("book", "find", None)
-        and data["title"].casefold() not in message.casefold()
-        and data["title"] != g.draft.get("title")
+        and (
+            title.casefold()
+            in {
+                "our",
+                "my",
+                "your",
+                "an",
+                "a",
+                "the",
+                "hour",
+                "minutes",
+            }
+            or (
+                title != g.draft.get("title")
+                and not re.search(
+                    r"(?<!\w)" + re.escape(title) + r"(?!\w)", message, re.IGNORECASE
+                )
+            )
+        )
     ):
         data.pop("title")
+        if g.draft.get("title") and title != g.draft["title"]:
+            data["title"] = g.draft["title"]
     guests = d.get("guests")
     if (
         isinstance(guests, list)

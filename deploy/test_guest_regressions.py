@@ -222,6 +222,21 @@ class Regressions(unittest.TestCase):
         self.assertEqual(r["status"], "clarify")
         self.assertNotIn("proposal", r)
 
+    def test_duration_is_not_a_title(self):
+        for phrase in ("Make it an hour", "Book our meeting"):
+            r = self.say(
+                phrase,
+                {
+                    "title": "our",
+                    "action": "book",
+                    "guests": ["Rahul"],
+                    "time": "15:00",
+                    "date": day(1),
+                    "minutes": 60,
+                },
+            )
+            self.assertEqual(r["proposal"]["arguments"]["title"], "Meeting with Rahul")
+
     def test_telugu_followup(self):
         r = self.say(
             "Rahul tho repu meeting pettu",

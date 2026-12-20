@@ -1,6 +1,7 @@
 import { sample, simulate } from "./demo.js";
 import { handsFree } from "./wake.js";
 import { voiceDialog } from "./voice.js";
+import { decision, voiceDecision } from "./decision.js";
 import { spokenWhen } from "./speech-format.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
@@ -74,6 +75,7 @@ const thread = $("thread"),
   prompt = $("prompt");
 const listener = handsFree({
   converse,
+  currentProposal: () => pending,
   prompt,
   bar: $("wake-bar"),
   label: $("wake-label"),
@@ -477,6 +479,9 @@ function append(cls, html) {
   thread.append(node);
   return node;
 }
+function suggest(message) {
+  if (!busy && !listener.suggestion(message)) return send(message);
+}
 function choices(options) {
   const bar = append("actions removable", "");
   for (const [label, cb] of options) {
@@ -519,7 +524,7 @@ function reply(r, message) {
     }[r.proposal.tool];
     const box = append(
       "actionbox",
-      `<small>Approval required · ${esc(label)}</small><strong>${esc(args.title)}</strong>${esc(pretty(args))}<div>${esc(guests(args).join(", "))}</div>${args.member_id ? "<div>Guest · " + esc(names[args.member_id] || args.member_id) + "</div>" : ""}<div class="actions removable"><button class="primary">Approve</button><button class="outline">Reject</button></div>`,
+      `<small>Approval required · ${esc(label)}</small><strong>${esc(args.title)}</strong>${esc(pretty(args))}<div>${esc(guests(args).join(", "))}</div>${args.member_id ? "<div>Guest · " + esc(names[args.member_id] || args.member_id) + "</div>" : ""}<div class="removable"><small>${$("wake-bar").hidden ? "Type" : "Say"} “approve” or “reject”</small><div class="actions"><button class="primary">Approve</button><button class="outline">Reject</button></div></div>`,
     );
     box.querySelector(".primary").onclick = () => send("Approve", pending);
     box.querySelector(".outline").onclick = () => send("Reject proposal");
@@ -528,7 +533,7 @@ function reply(r, message) {
       r.proposal.tool === "book_appointment" &&
       parse(args.ends_at) - parse(args.starts_at) !== H
     )
-      choices([["Make it an hour", () => send("Actually, make it an hour.")]]);
+      choices([["Make it an hour", () => suggest("Actually, make it an hour.")]]);
   } else if (slots.length) {
     offers = slots.map((s, i) => ({
       ...s,
@@ -544,14 +549,14 @@ function reply(r, message) {
     choices(
       slots.map((s, i) => [
         date(s.starts_at) + " · " + range(s),
-        () => send(["First", "Second", "Third"][i] + " one."),
+        () => suggest(["First", "Second", "Third"][i] + " one."),
       ]),
     );
     if (r.status === "conflict" && r.requested && !r.requested.id)
       choices([
         [
           "Name the first option Project Discussion",
-          () => send("Yeah, call it Project Discussion."),
+          () => suggest("Yeah, call it Project Discussion."),
         ],
       ]);
   } else if (r.result?.appointments) {
@@ -559,8 +564,8 @@ function reply(r, message) {
       choices([[e.title + " · " + pretty(e), () => eventDetails(e)]]);
   } else if (r.status === "clarify" && /how long|duration/i.test(r.message)) {
     choices([
-      ["30 min + Priya", () => send("Half an hour. Priya ni kuda add cheyyi.")],
-      ["45 min", () => send("45 minutes")],
+      ["30 min + Priya", () => suggest("Half an hour. Priya ni kuda add cheyyi.")],
+      ["45 min", () => suggest("45 minutes")],
     ]);
   }
   if (offers.length || r.result?.starts_at) {
@@ -580,44 +585,16 @@ function reply(r, message) {
 
 async function converse(message, cycle, recovered) {
   if (busy) throw Error();
-  const words = message
-    .toLowerCase()
-    .replace(/[.,!?]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const approve =
-    /^(?:approve (?:the )?change|yes confirm|confirm the change|మార్పును ఆమోదించు|maa?rpunu aa?modinchu)$/.test(
-      words,
-    );
-  const vague =
-    /^(yes|yeah|yep|confirm|go ahead|ok confirm|avunu|book it|approve|అవును)$/.test(
-      words,
-    );
-  const reject = /^(no|reject|reject proposal|reject change)$/.test(words);
+  const choice = voiceDecision(message, pending, cycle, recovered);
   prompt.value = "";
-  if (recovered && (approve || vague || reject || words === "cancel it")) {
-    return "I need a clear confirmation. Please repeat your decision.";
-  }
-  if (approve && (!pending || cycle.proposal !== pending)) {
-    return "Please ask for a fresh proposal before approving.";
-  }
-  if (
-    vague ||
-    words === "approved change" ||
-    words === "approved the change" ||
-    (pending && words === "cancel it")
-  ) {
-    return pending
-      ? "Please say approve the change, or reject change."
-      : "What would you like me to schedule?";
+  if (choice === "missing") return "There is no pending change to confirm.";
+  if (choice === "clarify") {
+    cycle.proposal = pending;
+    return "I didn't get a clear decision. Shall I proceed with the proposal on screen?";
   }
   const r = await send(
-    approve
-      ? "Approve change"
-      : reject && pending
-        ? "Reject proposal"
-        : message,
-    approve ? pending : null,
+    choice === "reject" ? "Reject proposal" : message,
+    choice === "approve" ? pending : null,
     true,
   );
   if (!r)
@@ -639,18 +616,30 @@ async function converse(message, cycle, recovered) {
     const guest = a.member_id
       ? " Guest: " + (names[a.member_id] || a.member_id) + "."
       : "";
-    const teAction = {book_appointment:"పెట్టాలా", cancel_appointment:"రద్దు చేయాలా", reschedule_appointment:"మార్చాలా"}[r.proposal.tool];
-    if (!a.starts_at || !a.ends_at) return "Please review the full proposal on screen.";
-    const description = te && teAction
-      ? a.title + (people ? ", " + people + " తో" : "") + ", " + when(a) + " " + teAction + "?"
-      : action +
-      " " +
-      a.title +
-      ", " +
-      when(a) +
-      (people ? ", with " + people : "") +
-      "." +
-      guest;
+    const teAction = {
+      book_appointment: "పెట్టాలా",
+      cancel_appointment: "రద్దు చేయాలా",
+      reschedule_appointment: "మార్చాలా",
+    }[r.proposal.tool];
+    if (!a.starts_at || !a.ends_at)
+      return "Please review the full proposal on screen.";
+    const description =
+      te && teAction
+        ? a.title +
+          (people ? ", " + people + " తో" : "") +
+          ", " +
+          when(a) +
+          " " +
+          teAction +
+          "?"
+        : action +
+          " " +
+          a.title +
+          ", " +
+          when(a) +
+          (people ? ", with " + people : "") +
+          "." +
+          guest;
     if (
       !action ||
       !a.title ||
@@ -660,7 +649,7 @@ async function converse(message, cycle, recovered) {
     )
       return "Please review the full proposal on screen before approving.";
     cycle.proposal = pending;
-    return description + (te ? " ఆమోదించడానికి మార్పును ఆమోదించు అని చెప్పండి." : " To confirm, say approve the change.");
+    return description + (te ? " కొనసాగించనా?" : " Shall I proceed?");
   }
   if (slots.length) {
     if (te) return r.message + " " + slots.map(when).join(". ");
@@ -680,23 +669,23 @@ async function converse(message, cycle, recovered) {
         .slice(0, 3)
         .map((e) => e.title + ", " + when(e))
         .join(". ") +
-      (list.length > 3 ? ". And " + (list.length - 3) + " more on screen." : ".")
+      (list.length > 3
+        ? ". And " + (list.length - 3) + " more on screen."
+        : ".")
     );
   return r.message || "Done.";
 }
 async function send(raw, approval = null, voice = false) {
   if (!voice) listener.stop();
-  const message = raw.trim();
+  let message = raw.trim();
   if (!message || busy) return;
-  if (
-    !voice &&
-    !approval &&
-    pending &&
-    /^(yes|yep|yeah|avunu|confirm|book it|ok confirm|go ahead)[.!]?$/i.test(
-      message,
-    )
-  )
-    approval = pending;
+  if (!voice && !approval && pending) {
+    const choice = decision(message, pending.approval.tool);
+    if (choice === "approve") approval = pending;
+    if (choice === "reject") message = "Reject proposal";
+    if (choice === "clarify")
+      return toast("Please confirm or reject the displayed proposal.");
+  }
   if (thread.classList.contains("empty")) {
     thread.className = "";
     thread.replaceChildren();

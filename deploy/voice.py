@@ -10,6 +10,10 @@ from uuid import UUID
 import httpx
 
 
+class UnclearSpeech(ValueError):
+    """The provider returned no usable final transcript."""
+
+
 def transcribe(client, path, key):
     if not key or path.stat().st_size > 4_000_000:
         raise ValueError("Use an API key and a WAV file under 4 MB.")
@@ -31,18 +35,23 @@ def transcribe(client, path, key):
     if response.is_success:
         print("Gnani provider HTTP", response.status_code, flush=True)
     response.raise_for_status()
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise UnclearSpeech("Unreadable speech response.") from exc
     if isinstance(data, dict):
         data = data.get("data", data)
     if isinstance(data, dict):
         data = data.get("transcript") or data.get("text") or data.get("transcription")
+    text = " ".join(data.split()) if isinstance(data, str) else ""
     if (
-        not isinstance(data, str)
-        or not 1 <= len(data.strip()) <= 2000
-        or not data.strip().isprintable()
+        not text
+        or len(text) > 2000
+        or not text.isprintable()
+        or not any(c.isalnum() for c in text)
     ):
-        raise ValueError("Unrecognized speech response. No calendar request sent.")
-    return data.strip()
+        raise UnclearSpeech("No clear speech detected. Please repeat.")
+    return text
 
 
 def main():

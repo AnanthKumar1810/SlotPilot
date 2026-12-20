@@ -6,7 +6,15 @@ const wake =
   /(?:^|[\s,.!?])(?:hey|హే)[\s,.-]*(?:slot[\s-]*pilot\b|స్లాట్\s*పైలట్)[\s,.:!?-]*/iu;
 const silence = 20000;
 
-export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
+export function handsFree({
+  prompt,
+  bar,
+  label,
+  stopButton,
+  toast,
+  converse,
+  currentProposal = () => null,
+}) {
   let device,
     engine,
     access,
@@ -262,7 +270,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
         return;
       }
       prefix = "";
-      cycle = {};
+      cycle = { proposal: currentProposal() };
       text = phrase.slice(match.index + match[0].length);
     } else {
       text = text.replace(wake, " ");
@@ -382,6 +390,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
         interrupt();
         activity(true);
         if (awake()) {
+          extend();
           if (phraseText && !interim) {
             clearTimeout(endTimer);
             endTimer = setTimeout(finish, 3000);
@@ -426,6 +435,13 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
         preview(echo(tail) ? "" : tail);
         if (!interim) schedule();
       };
+      rec.onunclear = () => {
+        if (mic !== rec) return;
+        // Never promote a local preview or a previous fragment to a decision.
+        discard();
+        toast("I couldn't hear that clearly. Please repeat.");
+        paint();
+      };
       rec.onerror = ({ error }) => {
         if (
           mic !== rec ||
@@ -446,8 +462,8 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
           error === "audio-capture"
             ? "No microphone found. Connect one, or type your request."
             : error === "not-allowed" || error === "service-not-allowed"
-            ? "Microphone blocked. Allow access to use hands-free mode."
-            : "Speech recognition stopped. Check your connection or use Gnani.",
+              ? "Microphone blocked. Allow access to use hands-free mode."
+              : "Speech recognition stopped. Check your connection or use Gnani.",
         );
       };
       rec.onend = () => {
@@ -484,7 +500,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       return;
     clearTimeout(noteTimer);
     note = prefix = "";
-    cycle = {};
+    cycle = { proposal: currentProposal() };
     extend();
   };
   stopButton.onclick = () => stop();
@@ -522,6 +538,19 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   window.addEventListener("pagehide", () => stop());
   return {
     stop,
+    // Route a clicked suggestion through the active turn so the next
+    // spoken answer refers to the revised proposal.
+    suggestion(message) {
+      if (!turn || turn.signal.aborted || sending) return false;
+      interrupt();
+      discard();
+      cycle = { proposal: currentProposal() };
+      extend();
+      phraseText = message;
+      display(message);
+      finish();
+      return true;
+    },
     start(language, token, selected) {
       stop();
       if (prompt.value.trim())

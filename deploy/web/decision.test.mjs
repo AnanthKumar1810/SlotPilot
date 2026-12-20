@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { voiceDecision } from "./decision.js";
+const card = { approval: { tool: "book_appointment" } };
+const cycle = { proposal: card };
+test("spoken affirmative applies only to the active card", () => {
+  for (const phrase of [
+    "Yes!",
+    "approve",
+    "Approve it.",
+    "Please approve the change",
+    "yes, confirm",
+    "go ahead",
+    "book it",
+    "avunu",
+    "అవును",
+    "marpunu amodinchu",
+    "approve cheyyi",
+  ])
+    assert.equal(voiceDecision(phrase, card, cycle, false), "approve", phrase);
+});
+test("rejection and negation discard only the proposal", () => {
+  for (const phrase of [
+    "No.",
+    "reject",
+    "reject it",
+    "no thanks",
+    "cancel that",
+    "don't approve it",
+    "vaddu",
+    "వద్దు",
+  ])
+    assert.equal(voiceDecision(phrase, card, cycle, false), "reject", phrase);
+});
+test("unrelated, ambiguous, partial and stale speech cannot authorize a change", () => {
+  for (const phrase of [
+    "yes but make it an hour",
+    "do not approve",
+    "I am not sure",
+    "approve if free",
+    "yesterday",
+    "no, make it 5",
+    "never mind",
+    "okay",
+    "should I approve it?",
+  ])
+    assert.notEqual(
+      voiceDecision(phrase, card, cycle, false),
+      "approve",
+      phrase,
+    );
+  assert.equal(voiceDecision("approve", null, cycle, false), "missing");
+  assert.equal(voiceDecision("approve", { ...card }, cycle, false), "clarify");
+  assert.equal(voiceDecision("yes", card, cycle, true), "clarify");
+  const cancel = { approval: { tool: "cancel_appointment" } };
+  for (const phrase of ["book it", "cancel it"])
+    assert.equal(
+      voiceDecision(phrase, cancel, { proposal: cancel }, false),
+      "clarify",
+    );
+});

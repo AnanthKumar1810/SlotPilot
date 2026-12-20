@@ -43,7 +43,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
     "Voice input",
     `<div class="actionbox">
  <strong>Hands-free · “Hey SlotPilot”</strong>
- <p>Wait for Standby, then say “Hey SlotPilot, schedule a meeting with Rahul.” Pause to send. Speak to interrupt. After 20 seconds of silence, say the wake phrase again.</p>
+ <p>Wait for Standby, then say “Hey SlotPilot, schedule a meeting with Rahul.” Pause to send. When a proposal appears, say “yes”, “approve it”, “no” or “reject it”. Speak to interrupt. After 20 seconds of silence, say the wake phrase again.</p>
  <label class="line">Recognition <select id="engine" class="outline"><option value="local">${token ? "Gnani · English + Telugu" : "Local · English demo"}</option><option value="browser">Browser speech</option></select></label>
  <p id="engine-note"></p>
  ${token.startsWith("guest.") ? "<p>30 minutes · 30 chat turns · 20 voice inputs · 20 spoken replies</p>" : ""}
@@ -239,7 +239,9 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
         throw Error(
           r.status === 503
             ? "Gnani is not configured. Use browser dictation."
-            : "Could not transcribe. Check your WAV file and connection.",
+            : r.status === 422
+              ? "No clear speech. Record another clip and try again."
+              : "Could not transcribe. Check your WAV file and connection.",
         );
       out.value = (await r.json()).text;
       error.textContent = "";
