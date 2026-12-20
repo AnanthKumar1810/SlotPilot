@@ -8,10 +8,11 @@ from pathlib import Path
 
 import httpx
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .timbre import synthesize
 from .voice import transcribe
 
 WEB = Path(__file__).parent / "web"
@@ -40,7 +41,7 @@ def speech(data, key):
         return transcribe(client, path, key)
 
 
-async def voice(request: Request):
+async def voice_access(request: Request):
     auth = request.headers.getlist("authorization")
     if len(auth) != 1:
         return JSONResponse({}, 401)
@@ -56,6 +57,42 @@ async def voice(request: Request):
     key = os.getenv("GNANI_API_KEY")
     if not key:
         return JSONResponse({}, 503)
+    return key
+
+
+async def speak(request: Request):
+    key = await voice_access(request)
+    if isinstance(key, Response):
+        return key
+    if request.headers.get("content-type", "").split(";")[0] != "text/plain":
+        return JSONResponse({}, 415)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 1800:
+            return JSONResponse({}, 413)
+        data.extend(chunk)
+    try:
+        text = data.decode().strip()
+    except UnicodeError:
+        return JSONResponse({}, 400)
+    if not 1 <= len(text) <= 450 or not text.isprintable():
+        return JSONResponse({}, 400)
+    try:
+        async with asyncio.timeout(18):
+            audio = await synthesize(text, key)
+    except httpx.HTTPStatusError as exc:
+        print("Timbre provider HTTP", exc.response.status_code, flush=True)
+        return JSONResponse({}, 502)
+    except (TimeoutError, httpx.HTTPError, ValueError, EOFError, wave.Error) as exc:
+        print("Timbre response issue", type(exc).__name__, flush=True)
+        return JSONResponse({}, 502)
+    return Response(audio, media_type="audio/wav", headers=HEADERS)
+
+
+async def voice(request: Request):
+    key = await voice_access(request)
+    if isinstance(key, Response):
+        return key
     if request.headers.get("content-type") != "audio/wav":
         return JSONResponse({}, 415)
     data = bytearray()
@@ -80,6 +117,7 @@ async def voice(request: Request):
 
 routes = [
     Route("/", home),
+    Route("/review/speak", speak, methods=["POST"]),
     Route("/review/voice", voice, methods=["POST"]),
     Mount("/assets", app=StaticFiles(directory=WEB)),
 ]

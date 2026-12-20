@@ -70,6 +70,7 @@ const thread = $("thread"),
   content = $("content"),
   prompt = $("prompt");
 const listener = handsFree({
+  converse,
   prompt,
   bar: $("wake-bar"),
   label: $("wake-label"),
@@ -558,7 +559,96 @@ function reply(r, message) {
       choices([["View calendar", () => $("jump").click()]]);
   } else renderCalendar();
 }
-async function send(raw, approval = null) {
+
+async function converse(message, cycle) {
+  if (busy) throw Error();
+  const words = message
+    .toLowerCase()
+    .replace(/[.,!?]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const approve = /^(?:approve (?:the )?change|మార్పును ఆమోదించు)$/.test(words);
+  const vague =
+    /^(yes|yeah|yep|confirm|go ahead|ok confirm|avunu|book it|approve|అవును)$/.test(
+      words,
+    );
+  const reject = /^(no|reject|reject proposal|reject change)$/.test(words);
+  prompt.value = "";
+  if (approve && (!pending || cycle.proposal !== pending)) {
+    return "Please ask for a fresh proposal before approving.";
+  }
+  if (vague || (pending && words === "cancel it")) {
+    return pending
+      ? "Please say approve change, or reject change."
+      : "What would you like me to schedule?";
+  }
+  const r = await send(
+    approve
+      ? "Approve change"
+      : reject && pending
+        ? "Reject proposal"
+        : message,
+    approve ? pending : null,
+    true,
+  );
+  if (!r)
+    return "I couldn't complete the request. Please check your calendar before trying again.";
+  if (pending) {
+    const a = { ...r.target, ...r.proposal.arguments };
+    const action = {
+      book_appointment: "Book",
+      cancel_appointment: "Cancel",
+      reschedule_appointment: "Reschedule",
+      add_member: "Add a guest to",
+      remove_member: "Remove a guest from",
+    }[r.proposal.tool];
+    const people = guests(a).join(", ");
+    const guest = a.member_id
+      ? " Guest: " + (names[a.member_id] || a.member_id) + "."
+      : "";
+    const description =
+      action +
+      " " +
+      a.title +
+      ", " +
+      pretty(a) +
+      (people ? ", with " + people : "") +
+      "." +
+      guest;
+    if (
+      !action ||
+      !a.title ||
+      !a.starts_at ||
+      !a.ends_at ||
+      description.length > 360
+    )
+      return "Please review the full proposal on screen before approving.";
+    cycle.proposal = pending;
+    return description + " Say approve change or reject change.";
+  }
+  if (slots.length) {
+    return (
+      (r.status === "conflict" ? "That time conflicts. " : "") +
+      "Available times. " +
+      slots.map((s, i) => "Option " + (i + 1) + ", " + pretty(s)).join(". ") +
+      ". Which one?"
+    );
+  }
+  const list = r.result?.appointments;
+  if (list?.length)
+    return (
+      "You have " +
+      list.length +
+      " meetings. " +
+      list
+        .slice(0, 3)
+        .map((e) => e.title + ", " + pretty(e))
+        .join(". ")
+    );
+  return r.message || "Done.";
+}
+async function send(raw, approval = null, voice = false) {
+  if (!voice) listener.stop();
   const message = raw.trim();
   if (!message || busy) return;
   if (
@@ -623,6 +713,7 @@ async function send(raw, approval = null) {
       r.status === "unverified"
     )
       await refresh();
+    return r;
   } catch (err) {
     wait.remove();
     append(

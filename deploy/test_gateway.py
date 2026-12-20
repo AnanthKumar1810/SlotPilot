@@ -215,3 +215,34 @@ def test_web_assets_and_voice_access(monkeypatch):
         ).status_code
         == 413
     )
+
+
+def test_timbre_access_and_reply_limits(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from deploy import interface
+
+    app = Starlette(routes=interface.routes)
+    app.state.client = AsyncMock()
+    client = TestClient(app)
+    path = "/review/speak"
+    headers = {"Authorization": "Bearer demo", "Content-Type": "text/plain"}
+    mock = AsyncMock(return_value=b"audio")
+    monkeypatch.setattr(interface, "synthesize", mock)
+    monkeypatch.setenv("GNANI_API_KEY", "provider")
+    assert client.post(path).status_code == 401
+    app.state.client.get.return_value.status_code = 401
+    assert client.post(path, headers=headers, content="hello").status_code == 401
+    app.state.client.get.return_value.status_code = 200
+    for text in ["", "a" * 451, "a\nb"]:
+        assert client.post(path, headers=headers, content=text).status_code == 400
+    assert client.post(path, headers=headers, content="a" * 1801).status_code == 413
+    mock.assert_not_called()
+    response = client.post(path, headers=headers, content="Hello")
+    mock.assert_awaited_once_with("Hello", "provider")
+    assert response.content == b"audio"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-type"] == "audio/wav"

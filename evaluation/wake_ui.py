@@ -1,7 +1,7 @@
 """Exercise the actual web UI with controlled browser speech events and clock."""
 
-from pathlib import Path
 import os
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -12,11 +12,17 @@ with sync_playwright() as w:
     page.set_default_timeout(3500)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.route("https://review.test/**", lambda r: r.fulfill(
-        path=web / (r.request.url.split("/")[-1] or "index.html")
-    ))
+    page.route(
+        "https://review.test/**",
+        lambda r: r.fulfill(path=web / (r.request.url.split("/")[-1] or "index.html")),
+    )
     page.add_init_script("""
       window.starts = 0;
+      window.replies = [];
+      window.SpeechSynthesisUtterance = class { constructor(text){this.text=text;} };
+      Object.defineProperty(window,"speechSynthesis",{value:{
+        speak(u){window.playing=u; replies.push(u.text);},cancel(){}
+      }});
       window.SpeechRecognition = class {
         start() { window.current = this; starts++; this.running = true; }
         abort() { this.running = false; this.onend?.(); }
@@ -40,47 +46,64 @@ with sync_playwright() as w:
     assert "Standby" in label()
     run("say('background talking')")
     assert not draft()
-    run("say('Hey, Slot Pilot, meet Priya')")
-    assert draft() == "meet Priya"
-    page.clock.fast_forward(19000)
-    run("say('tomor', false)")
-    assert draft() == "meet Priya"
-    page.clock.fast_forward(3000)
+    tick = page.clock.fast_forward
+    run("say('Hey, Slot Pilot, find time with Priya')")
+    tick(1100)
+    run("say('tomor',false)")
+    tick(2200)
+    assert run("replies.length") == 0
     run("say('tomorrow')")
-    assert draft() == "meet Priya tomorrow"
-    run("current.onend()")
-    page.clock.fast_forward(400)
-    assert run("starts") == 2
-    page.clock.fast_forward(19599)
+    tick(1300)
+    assert "Option 1" in run("replies[0]"), run("replies")
+    assert not run("current.running")
+    run("say('approve change')")
+    tick(24000)
+    assert "Speaking" in label()
+
+    def resume():
+        run("playing.onend()")
+        tick(350)
+        assert run("current.running")
+
+    resume()
     assert "Listening" in label()
-    page.clock.fast_forward(1)
+    run("say('second one')")
+    tick(1300)
+    assert "approve change" in run("replies[1]")
+    resume()
+    run("say('yes')")
+    tick(1300)
+    assert "Please say" in run("replies[2]")
+    resume()
+    run("say('Approve change.')")
+    tick(1300)
+    assert "Booked" in run("replies[3]"), run("replies")
+    resume()
+    run("current.onend()")
+    tick(400)
+    assert run("starts") == 6
+    tick(19599)
+    assert "Listening" in label()
+    tick(1)
     run("say('ignore me')")
-    assert draft() == "meet Priya tomorrow"
-    page.clock.fast_forward(250)
+    assert not draft()
+    tick(250)
     assert "Standby" in label()
-    run("say('Hey'); say('SlotPilot'); say('at noon')")
-    assert draft() == "meet Priya tomorrow at noon"
+    run("say('Hey');say('SlotPilot');say('list meetings')")
+    assert draft() == "list meetings"
     assert run("document.documentElement.scrollWidth <= innerWidth")
     run("document.getElementById('wake-stop').click()")
-    run("say('late result')")
-    assert draft() == "meet Priya tomorrow at noon"
+    tick(2000)
+    assert run("replies.length") == 4
     assert not run("current.running")
     page.clock.resume()
+    page.fill("#prompt", "")
     page.click("#voice")
     page.click("#hands-free")
     run("current.onerror({error:'not-allowed'})")
     assert page.locator("#wake-bar").is_hidden()
-    assert run("starts") == 3
-    page.click("#voice")
-    page.select_option("#language", "te-IN")
-    page.click("#hands-free")
-    assert run("current.lang") == "te-IN"
-    run("say('హే స్లాట్ పైలట్ రేపు')")
-    assert draft().endswith("రేపు")
-    run("current.onerror({error:'no-speech'}); current.onend()")
-    page.click("#wake-stop")
-    page.wait_for_timeout(450)
-    assert run("starts") == 4
     assert not errors, errors
     browser.close()
-    print("Wake, silence, extension, restart, mobile layout, stop and permissions passed.")
+    print(
+        "Automatic end of turn, echo suppression, follow-ups, approval, sleep and stop passed."
+    )

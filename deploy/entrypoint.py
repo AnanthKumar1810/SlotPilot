@@ -335,7 +335,7 @@ def main():
     mode = os.getenv("SLOTPILOT_RELEASE_CHECK")
     args = (
         (mode, os.getenv("API_TOKEN"), os.getenv("DEMO_PRIYA_TOKEN"))
-        if mode in {"voice", "booking", "both"}
+        if mode in {"voice", "booking", "both", "speech"}
         else (None, None, None)
     )
     bootstrap()

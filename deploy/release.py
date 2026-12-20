@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from .reviewer import isolation
+from .timbre import validate_audio
 from .verify import require
 
 HOST = "slotpilot-review-5ysi.onrender.com"
@@ -93,7 +94,7 @@ async def check_voice(client):
 
 
 async def run(app, mode, owner, other):
-    if mode not in {"booking", "voice", "both"} or not owner:
+    if mode not in {"booking", "voice", "both", "speech"} or not owner:
         return
     if (
         os.getenv("RENDER_EXTERNAL_HOSTNAME") != HOST
@@ -132,5 +133,15 @@ async def run(app, mode, owner, other):
             if mode in {"voice", "both"}:
                 stage = "Gnani"
                 await check_voice(organizer)
+            if mode == "speech":
+                stage = "Timbre"
+                response = await organizer.post(
+                    "/review/speak",
+                    content="Which time works for you?",
+                    headers={"Content-Type": "text/plain"},
+                )
+                print("Release speech HTTP", response.status_code, flush=True)
+                validate_audio(response.raise_for_status().content)
+                print("Release PASS Gnani Timbre returned valid PCM speech", flush=True)
     except Exception as exc:  # noqa: BLE001 - log only a safe category
         print(f"Release FAIL {stage} ({type(exc).__name__})", flush=True)
