@@ -12,6 +12,12 @@ on:
       - 'db/**'
       - 'tests/**'
       - 'evaluation/run.py'
+      - "evaluation/evidence.py"
+      - "requirements*.txt"
+      - "alembic.ini"
+      - ".dockerignore"
+      - "live_model_check.py"
+      - "docker-compose.yml"
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +40,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           docker compose config -q
+          docker compose -f docker-compose.yml config -q
           docker compose --profile test run --build --rm tests
           docker compose up --build -d --wait --wait-timeout 150 api mcp agent
           python evaluation/run.py --output acceptance.json
@@ -65,7 +72,7 @@ jobs:
           export AGENT_MODEL_URL=http://host.docker.internal:11434/v1/chat/completions
           python -m pip install -r requirements.txt
           docker run -d --name inference -p 127.0.0.1:11434:11434 ollama/ollama
-          curl -fsS --retry 12 --retry-connrefused --retry-delay 2 http://localhost:11434/api/tags
+          curl -fsS --retry 12 --retry-all-errors --max-time 6 --retry-delay 2 http://localhost:11434/api/tags
           docker exec inference ollama pull "$AGENT_MODEL"
           curl -fsS http://localhost:11434/api/generate -d '{"model":"qwen2.5:1.5b","keep_alive":"15m"}'
           docker network create inference-net
@@ -95,8 +102,18 @@ jobs:
           export COMPOSE_FILE=deploy/compose.yaml
           docker compose --profile setup run --build --rm provision
           docker compose run -d --build --name gateway-test -p 127.0.0.1:10000:10000 web
+          docker exec gateway-test python -m unittest deploy.test_gateway
           for attempt in 1 2; do
-            curl -fsS --retry 30 --retry-connrefused --retry-delay 2 "$BASE_URL/ready"
+            curl -fsS --retry 30 --retry-all-errors --max-time 6 --retry-delay 2 "$BASE_URL/ready"
             docker exec -e BASE_URL gateway-test python -m deploy.verify
             if [ "$attempt" = 1 ]; then docker restart gateway-test; fi
           done
+          docker cp evaluation gateway-test:/tmp/evaluation
+          docker exec -e BASE_URL gateway-test python /tmp/evaluation/evidence.py --output /tmp/evidence.json
+          docker exec gateway-test python /tmp/evaluation/run.py --api-url "$BASE_URL" --agent-url "$BASE_URL" --mcp-url "$BASE_URL/mcp" --output /tmp/acceptance.json
+          docker cp gateway-test:/tmp/evidence.json gateway-evidence.json
+          docker cp gateway-test:/tmp/acceptance.json gateway-acceptance.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-results
+          path: gateway-*.json

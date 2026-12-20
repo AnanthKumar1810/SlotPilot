@@ -99,15 +99,49 @@ def grounded(message, args, history):
     if any(uid.lower() not in ids for uid in guests):
         return False
     target = args.get("appointment_id", "").lower()
-    if not target or target in ids:
+    if not target:
         return True
-    matches = {
-        row["id"]
-        for item in history
-        for row in item["result"].get("appointments", [])
-        if row["title"].casefold() in text and not row["cancelled"]
-    }
-    return matches == {target}
+    # A resolved follow-up already contains the appointment UUID. Never let a
+    # generated title override an explicit ID or confuse a guest with the target.
+    explicit = ids - {uid.lower() for uid in guests}
+    if explicit:
+        return explicit == {target}
+    if target in ids:
+        return False
+
+    # Only a whole title in a direct request can identify a meeting implicitly.
+    # More complex requests need an explicit UUID to avoid inferring intent.
+    command = re.fullmatch(
+        r"(?:please\s+)?(?:get|show|cancel|delete)\s+(.+)", text.strip()
+    )
+    if not command:
+        return False
+    title = command[1].strip()
+    if len(title) >= 2 and title[0] in {"'", '"'} and title[-1] == title[0]:
+        title = title[1:-1].strip()
+    elif re.fullmatch(
+        r"(?:it|this|that|them|one|all|everything|(?:my |the |this |that |a |an )?"
+        r"(?:meetings?|appointments?|events?|one))",
+        title.removesuffix("."),
+    ):
+        return False
+
+    # A full page may hide a duplicate on the next page. Only an untruncated
+    # list starting at zero proves uniqueness for this snapshot.
+    for item in reversed(history):
+        if item["tool"] != "list_appointments":
+            continue
+        options = item["arguments"]
+        rows = item["result"]["appointments"]
+        if options.get("offset", 0) or len(rows) >= options.get("limit", 50):
+            return False
+        matches = [
+            row["id"].lower()
+            for row in rows
+            if not row["cancelled"] and row["title"].strip().casefold() == title
+        ]
+        return matches == [target]
+    return False
 
 
 class Run:

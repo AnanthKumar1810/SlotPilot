@@ -142,10 +142,11 @@ async def plan(
             ],
             "tools": functions,
             "tool_choice": "auto",
+            "temperature": 0,
         }
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         async with httpx.AsyncClient(
-            timeout=12, trust_env=False, follow_redirects=False
+            timeout=30, trust_env=False, follow_redirects=False
         ) as client:
             response = await client.post(endpoint, json=payload, headers=headers)
             response.raise_for_status()

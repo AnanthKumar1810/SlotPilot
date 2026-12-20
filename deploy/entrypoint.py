@@ -4,7 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from urllib.parse import quote
 
 import httpx
@@ -37,10 +37,14 @@ def bootstrap():
         command.upgrade(Config("alembic.ini"), "head")
         if db.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone():
             return
+        if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            raise RuntimeError(
+                "Existing directory has no active keys. An administrator must "
+                "issue a new key with python -m slotpilot.issue_key USER_UUID."
+            )
         for n, name in enumerate(("organizer", "rahul", "priya"), 1):
             db.execute(
-                """INSERT INTO users(id,email,timezone) VALUES (%s,%s,'Asia/Kolkata')
-                ON CONFLICT (id) DO NOTHING""",
+                "INSERT INTO users(id,email,timezone) VALUES (%s,%s,'Asia/Kolkata')",
                 (f"00000000-0000-0000-0000-00000000000{n}", f"{name}@example.org"),
             )
         provision(db, "00000000-0000-0000-0000-000000000001", token)
@@ -81,6 +85,18 @@ def start(port, target):
     return subprocess.Popen(args, env=env)
 
 
+async def supervise(app):
+    """Drain requests, reap siblings and let the container supervisor restart us."""
+    while True:
+        for port, child in zip(SERVICES, app.state.children, strict=True):
+            code = child.poll()
+            if code is not None:
+                app.state.failure = f"Service on port {port} exited with code {code}"
+                app.state.server.should_exit = True
+                return
+        await asyncio.sleep(0.5)
+
+
 @asynccontextmanager
 async def lifespan(app):
     children = []
@@ -108,7 +124,13 @@ async def lifespan(app):
                 await asyncio.sleep(0.25)
             else:
                 raise RuntimeError("SlotPilot services did not become ready")
-            yield
+            monitor = asyncio.create_task(supervise(app))
+            try:
+                yield
+            finally:
+                monitor.cancel()
+                with suppress(asyncio.CancelledError):
+                    await monitor
     finally:
         for child in children:
             if child.poll() is None:
@@ -203,9 +225,22 @@ def main():
         ],
         lifespan=lifespan,
     )
-    uvicorn.run(
-        app, host="0.0.0.0", port=port, proxy_headers=False, access_log=False, ws="none"
+    config = uvicorn.Config(
+        app,
+        host="0.0.0.0",
+        port=port,
+        proxy_headers=False,
+        access_log=False,
+        ws="none",
+        timeout_graceful_shutdown=5,
     )
+    app.state.failure = None
+    server = app.state.server = uvicorn.Server(config)
+    server.run()
+    if app.state.failure:
+        raise SystemExit(app.state.failure)
+    if not server.started:
+        raise SystemExit("Gateway failed to start")
 
 
 if __name__ == "__main__":

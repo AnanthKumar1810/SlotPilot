@@ -17,9 +17,9 @@ Configure separate runtime roles with the grants in the repository where possibl
 
 ## Startup and routing
 
-1. A PostgreSQL advisory transaction lock serializes bootstrap. Alembic upgrades to head. The launcher seeds the three demo identities and the first organizer key only when the key table is empty. Use a dedicated database. Ensure an active key remains if disabling a user because an empty key table triggers bootstrap on restart.
+1. A PostgreSQL advisory transaction lock serializes bootstrap. Alembic upgrades to head. The launcher seeds the three demo identities and the first organizer key only when both users and api_keys are empty. Use a dedicated database. A populated directory with zero active keys blocks startup, preserving revocation across restarts. For recovery, use a trusted administrative shell with DATABASE_URL set and run `python -m slotpilot.issue_key USER_UUID` for an existing authorized user. Save the new key privately and restart web. Never clear the user directory as a recovery step.
 2. To rotate a deployed key, issue a fresh key through the existing administrative CLI and securely replace the saved secret. Merely changing API_TOKEN does not overwrite keys in the database.
-3. The launcher starts three Uvicorn processes bound to loopback. The gateway waits for REST readiness, a protected MCP endpoint and agent health. A dead child causes the gateway to report 503 until the hosting platform restarts the container.
+3. The launcher starts three Uvicorn processes bound to loopback. The gateway waits for REST readiness, a protected MCP endpoint and agent health. A dead child triggers HTTP 503, then the supervisor drains requests, stops siblings and exits with a failure status. The deployment Compose restart policy restarts the container. Configure an equivalent restart policy on other hosts.
 4. The gateway sends `/agent/*` to port 8002, `/mcp` to port 8001 and all other paths to REST on port 8000. It preserves bearer credentials and MCP request headers, applies a 128 KiB request limit and rejects cross-origin browser MCP calls. Use the exact `/mcp` path without a trailing slash. Send bearer credentials only in the Authorization header. No tokens belong in query strings, source control or public review notes.
 
 ## Verification
@@ -65,4 +65,4 @@ python -m deploy.verify
 python evaluation/run.py --api-url "$BASE_URL" --agent-url "$BASE_URL" --mcp-url "$BASE_URL/mcp" --output remote-results.json
 ```
 
-The first command creates a chat history entry. The second creates and cancels synthetic records. Check all 40 outcomes and cleanup failures. Repeat verification after restarting web. If a child dies and /ready returns 503, inspect the web logs and restart web manually. Compose restart policies alone do not restart a running process on a failing health check. Back up PostgreSQL before upgrades and rehearse recovery on a separate database.
+The first command creates a chat history entry. The second creates and cancels synthetic records. Check all 40 outcomes and cleanup failures. Repeat verification after restarting web. If /ready stays unavailable, inspect web logs for a startup failure or a hung service. The supervisor detects exited processes. Configure external probes for hung services and restart web manually if needed. Run `python -m unittest deploy.test_gateway` for isolated checks of bootstrap and process supervision. Back up PostgreSQL before upgrades and rehearse recovery on a separate database.

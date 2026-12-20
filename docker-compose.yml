@@ -1,0 +1,3 @@
+# Compatibility entry point for explicitly named Compose files (Compose 2.20+).
+include:
+  - ./compose.yaml
