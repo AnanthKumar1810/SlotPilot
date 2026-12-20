@@ -1,5 +1,6 @@
 """Select one discovered tool per turn. Execution belongs to the runtime."""
 
+import asyncio
 import json
 import os
 from datetime import datetime
@@ -158,9 +159,12 @@ async def plan(
                 payload = explicit.route_request(model, message, tools)
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         async with httpx.AsyncClient(
-            timeout=30, trust_env=False, follow_redirects=False
+            timeout=httpx.Timeout(12, connect=3),
+            trust_env=False,
+            follow_redirects=False,
         ) as client:
-            response = await client.post(endpoint, json=payload, headers=headers)
+            async with asyncio.timeout(15):
+                response = await client.post(endpoint, json=payload, headers=headers)
             response.raise_for_status()
             if bound:
                 if not explicit.agrees(response, bound):
@@ -168,6 +172,7 @@ async def plan(
                 return bound
             return _decision(response, tools, history)
     except (
+        TimeoutError,
         httpx.HTTPError,
         httpx.InvalidURL,
         KeyError,

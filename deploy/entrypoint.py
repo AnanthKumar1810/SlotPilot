@@ -68,6 +68,7 @@ def start(port, target):
                 "AGENT_MODEL_URL",
                 "AGENT_MODEL_KEY",
                 "AGENT_EXPLICIT_ROUTING",
+                "SLOTPILOT_DEMO_NAMES",
             ]
         )
     env = {k: os.environ[k] for k in keep if k in os.environ}

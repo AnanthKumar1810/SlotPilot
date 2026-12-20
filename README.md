@@ -1,5 +1,28 @@
 # SlotPilot 0.8 · Scheduling agent, REST and MCP
 
+## Reviewer quick start
+
+Use the HTTPS origin and temporary organizer key provided privately by the operator.
+A public host has not yet been verified for this build. The **gateway** exposes
+`/docs` (REST), `/mcp` (Streamable HTTP), `/agent/chat` and `/ready`.
+For local Docker Desktop setup see [Windows](#run-on-windows-11-with-docker-desktop).
+For hosted inference and two-account testing see [the release checklist](deploy/REVIEW.md).
+
+Run these from a Bash terminal with BASE_URL set to the gateway origin and API_TOKEN set privately.
+
+```bash
+curl -fsS "$BASE_URL/ready"
+curl -fsS -H "Authorization: Bearer $API_TOKEN" "$BASE_URL/appointments?limit=2"
+curl -fsS -H "Authorization: Bearer $API_TOKEN" "$BASE_URL/reports/upcoming?limit=2"
+curl -fsS -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"message":"Could you show me my meetings?"}' "$BASE_URL/agent/chat"
+```
+
+Try “Find a 45-minute slot with Rahul and Priya tomorrow afternoon, then book the second one”
+on the seeded, model-enabled demo. Review the actual participant IDs and times before approving.
+This pattern uses deterministic matching and MCP availability. It does not measure LLM quality.
+The demo name mapping is opt-in. Use UUIDs for other guests.
+
 This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0004 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
 
 ## Reviewer guide

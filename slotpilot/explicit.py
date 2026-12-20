@@ -23,6 +23,22 @@ def bind(message, tools, now):
             },
         }
     direct = local_plan(message, tools, [], now)
+    if (
+        direct.get("tool") == "check_availability"
+        and message.lower().startswith("book ")
+        and "book_appointment" in tools
+    ):
+        # Extract only the requested fields. Runtime still performs a real preflight.
+        from .local_plan import _WHEN
+
+        match = _WHEN.fullmatch(message)
+        if match:
+            args = direct["arguments"].copy()
+            args.pop("duration_minutes")
+            args["title"] = re.split(
+                " with ", match["action"][5:], flags=re.IGNORECASE
+            )[0]
+            return {"tool": "book_appointment", "arguments": args}
     if direct.get("tool") in {
         "list_appointments",
         "get_appointment",

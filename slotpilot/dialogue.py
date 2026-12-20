@@ -55,6 +55,18 @@ def _move(match, active, now):
 def resolve(message: str, state: dict, now: datetime) -> str:
     """Never substitute context into a compound, ambiguous or expired request."""
     text = " ".join(message.lower().split()).removesuffix(".")
+    text = re.sub(
+        r"^(?:(?:actually|please|could you|can you)[, ]+)+", "", text.rstrip("?!")
+    )
+    text = re.sub(r"^(?:call it off|cancel that meeting)$", "cancel it", text)
+    text = re.sub(r"^(?:push|shift) (?:that meeting|it) ", "move it ", text)
+    if text in (
+        "show my calendar",
+        "show me my meetings",
+        "what meetings do i have",
+        "list my meetings",
+    ):
+        return "List my meetings"
     now = now.astimezone(IST)
     try:
         if _time(state["expires_at"]) <= now:
@@ -107,6 +119,16 @@ def update(state: dict, message: str, response: dict, now: datetime) -> dict:
     now = now.astimezone(IST)
     expiry = (now + TTL).isoformat()
     result = response.get("result") or {}
+    if response.get("search_window") and result.get("slots"):
+        window = response["search_window"]
+        return {
+            "pending": {
+                "action": "Book Team meeting with " + ", ".join(window["member_ids"]),
+                "duration_minutes": window["duration_minutes"],
+                "slots": result["slots"][:3],
+            },
+            "expires_at": expiry,
+        }
     if result.get("id") and result.get("cancelled") is False:
         return {"active": dict(result), "expires_at": expiry}
     text = " ".join(message.split()).removesuffix(".")

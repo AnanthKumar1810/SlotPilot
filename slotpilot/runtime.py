@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from . import access, planner
+from . import access, planner, reviewer
 from .schemas import Appointment, Interval
 
 WRITES = {
@@ -206,6 +206,59 @@ class Run:
             if approved_tool(t)
         }
         self.trace.append({"discovered": len(tools)})
+        if not self.request.approval:
+            search = reviewer.search(
+                self.request.message,
+                datetime.now(ZoneInfo("Asia/Kolkata")),
+                os.getenv("SLOTPILOT_DEMO_NAMES") == "1",
+            )
+            if isinstance(search, dict):
+                return self.answer("clarify", search["clarify"])
+            if search:
+                window, choice = search
+                if "suggest_slots" not in tools:
+                    return self.answer("failed", "Slot search unavailable.")
+                result, error = await self.invoke(
+                    session, "suggest_slots", window, purpose="find_shared_slots"
+                )
+                if error:
+                    return self.answer(
+                        "failed", "Could not verify shared availability.", code=error
+                    )
+                if not choice:
+                    return self.answer(
+                        "completed",
+                        summarize(result),
+                        result=result,
+                        search_window=window,
+                    )
+                index = ("first", "second", "third").index(choice)
+                if (
+                    index >= len(result["slots"])
+                    or not self.model
+                    or "book_appointment" not in tools
+                ):
+                    return self.answer(
+                        "clarify",
+                        "No reservation made. Select an available interval explicitly.",
+                        result=result,
+                    )
+                slot = result["slots"][index]
+                proposal = {
+                    "tool": "book_appointment",
+                    "arguments": {
+                        "title": "Team meeting",
+                        "member_ids": window["member_ids"],
+                        "starts_at": slot["starts_at"],
+                        "ends_at": slot["ends_at"],
+                    },
+                }
+                return self.answer(
+                    "confirm",
+                    "Review the selected time and guest IDs before approving.",
+                    proposal=proposal,
+                    result=result,
+                )
         history = []
         seen = set()
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
