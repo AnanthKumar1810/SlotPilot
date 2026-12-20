@@ -1,0 +1,101 @@
+{
+  "started_utc": "2026-12-20T03:02:27.533366+00:00",
+  "stage": "complete",
+  "cleanup": "verified",
+  "turns": [
+    {
+      "status": "completed",
+      "trace": [
+        {
+          "discovered": 9
+        },
+        {
+          "tool": "list_appointments",
+          "purpose": "read_calendar",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "status": "confirm",
+      "trace": [
+        {
+          "discovered": 9
+        },
+        {
+          "tool": "check_availability",
+          "purpose": "preflight_availability",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "status": "completed",
+      "trace": [
+        {
+          "discovered": 9
+        },
+        {
+          "tool": "check_availability",
+          "purpose": "preflight_availability",
+          "outcome": "ok"
+        },
+        {
+          "tool": "book_appointment",
+          "purpose": "execute_approved_change",
+          "outcome": "ok"
+        },
+        {
+          "tool": "get_appointment",
+          "purpose": "read_back",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "status": "confirm",
+      "trace": [
+        {
+          "discovered": 9
+        },
+        {
+          "tool": "get_appointment",
+          "purpose": "verify_target",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "status": "completed",
+      "trace": [
+        {
+          "discovered": 9
+        },
+        {
+          "tool": "get_appointment",
+          "purpose": "verify_target",
+          "outcome": "ok"
+        },
+        {
+          "tool": "cancel_appointment",
+          "purpose": "execute_approved_change",
+          "outcome": "ok"
+        },
+        {
+          "tool": "get_appointment",
+          "purpose": "read_back",
+          "outcome": "ok"
+        }
+      ]
+    }
+  ],
+  "proposal_checks": {
+    "tool": true,
+    "title": true,
+    "start": true,
+    "end": true,
+    "guests": true
+  },
+  "elapsed_seconds": 10.754,
+  "passed": true
+}

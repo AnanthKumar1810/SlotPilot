@@ -11,7 +11,13 @@ This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.m
 | [7](docs/SlotPilot-Phase7-Report.md) | Cross-interface checks and booking race | [40/40 direct](evaluation/local-results.json) |
 | [8](docs/SlotPilot-Phase8-Report.md) | Single gateway, role separation and restart verification | [40/40 through the gateway](evaluation/gateway-results.json) |
 
-Both service runs used the local planner on Linux and PostgreSQL 16.2. They exercise the same scenarios through different routes. Public HTTPS, Docker execution and real model inference remain unverified. See [hosting and verification](deploy/README.md) for deployment commands.
+### December 20 verification
+
+See the [release review](docs/Release-review.md) for follow-up fixes, [40 gateway outcomes](evaluation/release-acceptance.json), [200 timed reads](evaluation/gateway-evidence.json) and a prioritized development plan. The two acceptance routes exercise the same scenarios with the local planner. All three [GitHub jobs](https://github.com/AnanthKumar1810/SlotPilot/actions/runs/50573227502) passed on commit 7b904ac, covering Compose, the gateway with local TLS, and a [five-turn Ollama run](evaluation/live-model-result.json). That run used Qwen2.5 3B with AGENT_EXPLICIT_ROUTING=1. The model selects an operation and code preserves the literal fields. Free-form native tool calling failed earlier trials. See the [configuration and limits](docs/Release-review.md#what-the-live-model-experiment-measures).
+
+For a **fresh dedicated Docker host** with a domain already pointing to it and ports 80 and 443 free, run `bash scripts/launch-demo.sh your.actual.domain` once from the repository root. This creates a private $HOME/slotpilot.env, provisions PostgreSQL, starts Caddy and the gateway, checks public readiness and runs authenticated checks internally. The script refuses to replace an existing environment. See [deployment and recovery](deploy/README.md) for upgrades and external verification. If setup stops, keep the secret file and inspect Compose logs before resuming. Protect the file and share only an individual demo credential through a private channel. Public hosting requires an independently verified endpoint.
+
+Each tool trace now records its purpose, attempt and outcome. For example, a local booking checks availability, executes a change and reads back its target. The session endpoint returns this ordered trace after a restart. A model-selected write must also pass approval, including a target snapshot for edits.
 
 ### Three-minute demo after local setup
 
@@ -135,6 +141,6 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 
 ## Verification
 
-93 tests passed, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
+112 tests passed locally with `python -m pytest -q tests deploy/test_gateway.py`, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
 
-Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker and Windows execution were not tested here. Remaining work includes rate limiting, scoped participant access, receipt retention policy and public deployment. The separate deployment stack uses restricted runtime database roles.
+Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker was tested on Linux CI. Windows execution is unverified. Remaining work includes rate limiting, scoped participant access, receipt retention policy and public deployment. The separate deployment stack uses restricted runtime database roles.
