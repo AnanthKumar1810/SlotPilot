@@ -1,3 +1,4 @@
+import { voiceFetch } from "./guest-session.js";
 async function wav(blob) {
   const offline = new OfflineAudioContext(1, 1, 16000);
   const buffer = await offline.decodeAudioData(await blob.arrayBuffer());
@@ -255,7 +256,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
     error.textContent = "";
     status.textContent = "Transcribing…";
     try {
-      const r = await fetch("/review/voice", {
+      const r = await voiceFetch("/review/voice", {
         method: "POST",
         headers: {
           Authorization: "Bearer " + token,

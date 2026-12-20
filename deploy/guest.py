@@ -180,7 +180,13 @@ def access(request, kind):
     g = sessions.get(key)
     if not g or now >= g.expiry:
         sessions.pop(key, None)
-        return error(401, "Guest session expired. Reload for a new private calendar.")
+        return reply(
+            {
+                "code": "guest_expired",
+                "detail": "Guest session expired. Reload for a new private calendar.",
+            },
+            401,
+        )
     if g.owner and memory.identity(request) != g.owner:
         return error(401, "This private calendar is no longer connected.")
     if g.remaining[kind] <= 0:
@@ -974,7 +980,13 @@ async def chat(request):
     ):
         return error(422, "Use a short request (up to 700 characters).")
     if time.monotonic() >= g.expiry:
-        return error(401, "Session expired. Reload for a new calendar.")
+        return reply(
+            {
+                "code": "guest_expired",
+                "detail": "Session expired. Reload for a new calendar.",
+            },
+            401,
+        )
     if g.busy:
         return error(409, "Wait for the current turn.")
     if sid is not None and sid != g.conversation:

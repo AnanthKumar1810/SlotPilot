@@ -1,3 +1,4 @@
+import { voiceFetch } from "./guest-session.js";
 // Unlock audio on the initial button press, before asynchronous chat replies.
 export function speaker(token, toast) {
   let context, source, utterance, localVoice;
@@ -23,7 +24,7 @@ export function speaker(token, toast) {
     if (!cleaned || signal.aborted) return;
     if (token && context) {
       try {
-        const response = await fetch("/review/speak", {
+        const response = await voiceFetch("/review/speak", {
           method: "POST",
           headers: {
             Authorization: "Bearer " + token,

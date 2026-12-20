@@ -1,3 +1,8 @@
+import {
+  guestConnection,
+  openGuest,
+  setGuestTransport,
+} from "./guest-session.js";
 import { sample, simulate } from "./demo.js";
 import { handsFree } from "./wake.js";
 import { voiceDialog } from "./voice.js";
@@ -305,7 +310,7 @@ window.addEventListener("resize", () => {
   renderCalendar();
 });
 async function request(path, body, key = token) {
-  const response = await fetch(path, {
+  const response = await connection.send(path, {
     method: body ? "POST" : "GET",
     headers: {
       Authorization: "Bearer " + key,
@@ -365,7 +370,7 @@ async function refresh(manual = false) {
 }
 $("refresh").onclick = () => refresh(true);
 setInterval(() => {
-  if (!document.hidden && !busy) refresh();
+  if (!document.hidden && !busy && !expired) refresh();
 }, 60000);
 function toggle(key, rows) {
   saved = false;
@@ -714,12 +719,14 @@ async function send(raw, approval = null, voice = false) {
   thread.querySelectorAll(".removable").forEach((b) => b.remove());
   append("bubble user", esc(message));
   const wait = append("bubble", "Checking…");
+  activeTurn = [wait.previousElementSibling, wait];
   thread.scrollTop = thread.scrollHeight;
   busy = true;
   prompt.value = "";
   $("reset").disabled = true;
   document.querySelector(".send").disabled = true;
   const t = performance.now();
+  const sentWith = token;
   const payload = approval || {
     message,
     session_id: session,
@@ -736,6 +743,7 @@ async function send(raw, approval = null, voice = false) {
     if (saved && r.exchange)
       historyItems = [...historyItems, r.exchange].slice(-100);
     session = r.session_id;
+    activeTurn = null;
     wait.remove();
     logs.unshift({
       msg: message,
@@ -747,6 +755,7 @@ async function send(raw, approval = null, voice = false) {
     });
     $("counter").hidden = false;
     $("counter").textContent = logs.length;
+    thread.querySelectorAll(".removable").forEach((b) => b.remove());
     reply(r, payload.message);
     const b = append("log", "");
     const link = document.createElement("button");
@@ -769,11 +778,20 @@ async function send(raw, approval = null, voice = false) {
       await refresh();
     return r;
   } catch (err) {
+    activeTurn = null;
     wait.remove();
+    if (
+      guestMode() &&
+      !approval &&
+      message !== "Reject proposal" &&
+      !prompt.value
+    )
+      prompt.value = raw;
     append(
       "bubble error",
       esc(err.message) + " Check the calendar before retrying.",
     );
+    if (token !== sentWith || err.reconnectFailed) return;
     pending = null;
     // Keep the conversation (and its draft) after a transient provider failure.
     if (!guestMode() && ![429, 503].includes(err.status)) session = null;
@@ -944,6 +962,75 @@ $("memory").onclick = () => {
     };
 };
 
+let activeTurn = null,
+  expired = false,
+  expiryTimer;
+const connection = guestConnection(
+  () => token,
+  reconnect,
+  () => session,
+);
+setGuestTransport(connection);
+
+function watchExpiry(data) {
+  clearTimeout(expiryTimer);
+  expired = false;
+  expiryTimer = setTimeout(() => {
+    if (token !== data.access) return;
+    // Avoid generating sessions forever in an idle tab. Keep the editor intact.
+    expired = true;
+    if (busy) return;
+    if ($("memory-form")) dlg.close();
+    events = [];
+    offers = [];
+    pending = null;
+    slots = [];
+    logs = [];
+    historyItems = [];
+    $("counter").hidden = true;
+    $("memory").hidden = true;
+    thread.replaceChildren();
+    renderCalendar();
+    $("mode").textContent = "Guest session paused";
+    $("hint").textContent = "Your next request reconnects automatically.";
+    if (document.hasFocus() && prompt.value.trim()) resumeGuest();
+  }, data.expires_in * 1000);
+}
+function resumeGuest() {
+  if (expired && guestMode() && !busy)
+    connection
+      .renew(token)
+      .catch(() => toast("We’ll reconnect when you send your request."));
+}
+window.addEventListener("focus", resumeGuest);
+prompt.addEventListener("focus", resumeGuest);
+function reconnect(data) {
+  const wasSaved = saved;
+  const previous = session;
+  token = data.access;
+  serial++;
+  events = data.events;
+  offers = [];
+  slots = [];
+  pending = null;
+  session = null;
+  logs = [];
+  $("counter").hidden = true;
+  $("mode").textContent = "Guest calendar";
+  thread.className = "";
+  thread.replaceChildren();
+  restoreMemory(data);
+  memoryHint(data.remaining);
+  const note = saved
+    ? "Reconnected to your saved calendar."
+    : "Reconnected to a new guest calendar. Previous temporary meetings have reset.";
+  append("bubble", esc(note));
+  if (activeTurn) thread.append(...activeTurn);
+  renderCalendar();
+  watchExpiry(data);
+  if (wasSaved !== saved || (saved && previous && previous !== session))
+    throw Error("Calendar changed. Review your request before resending.");
+}
 async function startWorkspace() {
   const controls = [
     prompt,
@@ -954,47 +1041,10 @@ async function startWorkspace() {
   ];
   controls.forEach((c) => (c.disabled = true));
   try {
-    const response = await fetch("/review/guest", {
-      method: "POST",
-      headers: { "X-SlotPilot": "guest" },
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.timeout(45000),
-    });
-    if (!response.ok) throw Error("Guest service unavailable");
-    const data = await response.json();
-    if (!data.access?.startsWith("guest.") || !Array.isArray(data.events))
-      throw Error();
+    const data = await openGuest();
     toggle(data.access, data.events);
     restoreMemory(data);
-    const current = data.access;
-    setTimeout(() => {
-      if (token !== current) return;
-      listener.stop();
-      if (saved) {
-        $("mode").textContent = "Session ended";
-        $("hint").textContent = "Reload to resume saved memory.";
-        $("memory").hidden = true;
-        historyItems = [];
-        dlg.close();
-      } else {
-        $("mode").textContent = "Guest expired";
-        $("hint").textContent = "Reload to start a new guest calendar.";
-      }
-      events = [];
-      thread.replaceChildren();
-      logs = [];
-      prompt.value = "";
-      offers = [];
-      pending = null;
-      slots = [];
-      renderCalendar();
-      toast(
-        saved
-          ? "Reload to resume your saved calendar."
-          : "Guest session expired. Reload to start again.",
-      );
-    }, data.expires_in * 1000);
+    watchExpiry(data);
   } catch {
     toggle("", sample(today()));
     $("hint").textContent = "Local only · Reload to retry Gemini and Gnani.";

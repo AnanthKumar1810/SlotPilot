@@ -1,3 +1,4 @@
+import { voiceFetch } from "./guest-session.js";
 import { pcmWav, speechIssue } from "./voice.js";
 
 // Both decoders hear the same PCM. Bias only wake and supported meeting
@@ -248,7 +249,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
               for (let i = 0; i < samples.length; i++) samples[i] *= gain;
             const padded = new Float32Array(samples.length + 1600);
             padded.set(samples, 1600);
-            const response = await fetch("/review/voice", {
+            const response = await voiceFetch("/review/voice", {
               method: "POST",
               body: pcmWav(padded),
               headers: {

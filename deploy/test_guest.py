@@ -96,7 +96,9 @@ class GuestTests(unittest.TestCase):
                 self.client.post("/review/" + path, headers=self.a).status_code, 429
             )
         g.expiry = 0
-        self.assertEqual(self.turn({}).status_code, 401)
+        expired = self.turn({})
+        self.assertEqual(expired.status_code, 401)
+        self.assertEqual(expired.json()["code"], "guest_expired")
         self.assertTrue(self.rows(self.b))
         self.planner.assert_not_awaited()
 
