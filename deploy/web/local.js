@@ -181,7 +181,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
       let blocks = [],
         pre = [],
         quiet = 0,
-        loud = 0,
+        recentActivity = [],
         active = false,
         waiting = false,
         noise = 0.002;
@@ -290,7 +290,8 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         if (signal.aborted) return;
         blocks = [];
         active = false;
-        quiet = loud = 0;
+        quiet = 0;
+        recentActivity = [];
         waiting = false;
         finalized = last = guided = guidedPartial = "";
         uncertain = false;
@@ -362,9 +363,11 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           if (!voiced) noise = noise * 0.96 + rms * 0.04;
           pre.push(frame);
           if (pre.length > 12) pre.shift();
-          loud = voiced ? loud + 1 : 0;
-          // Suppress sub-128 ms clicks without trimming the beginning of a word.
-          if (loud < 4) return;
+          // A quiet "vaddu" or "reject it" can have a gap between syllables.
+          // Require 128 ms of activity in 288 ms without requiring contiguous frames.
+          recentActivity.push(voiced);
+          if (recentActivity.length > 9) recentActivity.shift();
+          if (!voiced || recentActivity.filter(Boolean).length < 4) return;
           active = true;
           blocks = pre;
           pre = [];

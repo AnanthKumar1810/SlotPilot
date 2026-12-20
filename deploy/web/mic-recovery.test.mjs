@@ -105,6 +105,7 @@ async function harness(t) {
   return {
     events,
     requests: () => requests,
+    frame,
     async clip(n, heard = "", response = { text: "yes" }, amp = 0.08) {
       transcript = heard;
       next = response;
@@ -187,4 +188,13 @@ test("a second speech segment prevents a partial command being sent", async (t) 
   t.mock.timers.tick(1500);
   assert.deepEqual(requests, ["schedule a meeting at three tomorrow"]);
   listener.stop();
+});
+
+test("a quiet two-syllable decision survives an internal pause", async (t) => {
+  const mic = await harness(t);
+  for (const amp of [0.02, 0.025, 0.015, 0, 0, 0, 0, 0.015, 0.02])
+    mic.frame(amp);
+  await mic.clip(0, "vaddu", { text: "vaddu" });
+  assert.equal(mic.requests(), 1);
+  assert.deepEqual(mic.events, ["vaddu"]);
 });
