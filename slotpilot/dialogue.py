@@ -10,6 +10,15 @@ IST = ZoneInfo("Asia/Kolkata")
 TTL = timedelta(minutes=15)
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 CHOICES = {"first": 0, "second": 1, "third": 2, "1": 0, "2": 1, "3": 2}
+# Only a complete selection against a fresh offer can create a preview.
+# Prisma sometimes transcribes రెండో as "rendu" before singular "slot".
+TELUGU_CHOICES = (
+    r"(?:మొదటిది|modatidi|(?:మొదటి|modati) {slot})",
+    r"(?:రెండోది|rendodi|(?:రెండో|రెండవ|rendo|rendu|rendava) {slot})",
+    r"(?:మూడోది|moododi|(?:మూడో|మూడవ|moodo|mudo|moodava) {slot})",
+)
+SLOT = r"(?:slot|స్లాట్)(?: (?:book|బుక్) (?:chey|cheyyi|cheyi|చెయ్యి|చేయి))?"
+TELUGU_SELECTIONS = tuple(re.compile(term.format(slot=SLOT)) for term in TELUGU_CHOICES)
 MOVE = re.compile(
     r"(?:move|reschedule) it (?:to )?([a-z]+|\d{4}-\d{2}-\d{2}) "
     r"at (\d{1,2}(?::\d\d)? ?[ap]m)(?: for ([1-9]\d{0,3}) (?:min|minute)s?)?"
@@ -77,6 +86,9 @@ def resolve(message: str, state: dict, now: datetime) -> str:
         )
         if choice:
             return _select(state["pending"], CHOICES[choice[1]], now)
+        for index, selection in enumerate(TELUGU_SELECTIONS):
+            if selection.fullmatch(text):
+                return _select(state["pending"], index, now)
         active = state["active"]
         if active["cancelled"] or not re.fullmatch(_ID, active["id"]):
             return message

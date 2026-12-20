@@ -87,9 +87,14 @@ async def scenario(client, lang, prompts):
         and all(local(args, k) == local(slots[1], k) for k in ("starts_at", "ends_at")),
         "Unexpected proposal",
     )
-    approval = await spoken(client, "Approve the change.", lang + " approval")
+    phrase = "మార్పును ఆమోదించు" if lang == "Telugu" else "Approve the change."
+    approval = await spoken(client, phrase, lang + " approval")
     require(
-        re.fullmatch(r"approve (?:the )?change[.!]?", approval.strip(), re.IGNORECASE),
+        re.fullmatch(
+            r"(?:approve (?:the )?change|మార్పును ఆమోదించు|maa?rpunu aa?modinchu)[.!]?",
+            approval.strip(),
+            re.IGNORECASE,
+        ),
         "Approval not recognized",
     )
     body.update(approval=proposal)

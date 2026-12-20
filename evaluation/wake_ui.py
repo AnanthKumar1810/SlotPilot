@@ -93,7 +93,7 @@ with sync_playwright() as w:
     run("first.onend(); say('second one')")
     assert draft() == "second one"
     tick(1300)
-    assert "approve change" in run("replies[1]")
+    assert "approve the change" in run("replies[1]")
     resume()
     run("say('yes')")
     tick(1300)

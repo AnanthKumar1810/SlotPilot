@@ -77,3 +77,20 @@ def test_no_context_after_unverified_or_cancelled_turn():
         )
     assert not update(state, BOOK, {"status": "unverified", "result": EVENT}, NOW)
     assert update(state, "cancel it", {"status": "confirm"}, NOW) == state
+
+
+def test_telugu_slot_selection_requires_current_offer_and_exact_intent():
+    state = snapshot({"slots": SLOTS})
+    for phrase in ("రెండో స్లాట్ బుక్ చెయ్యి.", "rendu slot book cheyyi.", "రెండోది", "rendo slot"):
+        assert resolve(phrase, state, NOW) == resolve("second one", state, NOW)
+        assert resolve(phrase, {}, NOW) == phrase
+        assert resolve(phrase, state, NOW + timedelta(minutes=15)) == phrase
+    for phrase in (
+        "rendu vedi",
+        "rendu slots",
+        "రెండోది వద్దు",
+        "rendo slot and cancel",
+        "మూడోది",
+    ):
+        assert resolve(phrase, state, NOW) == phrase
+    assert resolve("మొదటి స్లాట్", state, NOW) == resolve("first one", state, NOW)

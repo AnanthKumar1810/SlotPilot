@@ -567,7 +567,10 @@ async function converse(message, cycle, recovered) {
     .replace(/[.,!?]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  const approve = /^(?:approve (?:the )?change|మార్పును ఆమోదించు)$/.test(words);
+  const approve =
+    /^(?:approve (?:the )?change|మార్పును ఆమోదించు|maa?rpunu aa?modinchu)$/.test(
+      words,
+    );
   const vague =
     /^(yes|yeah|yep|confirm|go ahead|ok confirm|avunu|book it|approve|అవును)$/.test(
       words,
@@ -627,7 +630,7 @@ async function converse(message, cycle, recovered) {
     )
       return "Please review the full proposal on screen before approving.";
     cycle.proposal = pending;
-    return description + " Say approve change or reject change.";
+    return description + " Say approve the change or reject change.";
   }
   if (slots.length) {
     return (
