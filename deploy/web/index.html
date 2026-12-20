@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SlotPilot · Scheduling workspace</title>
+    <link rel="icon" href="/assets/mark.svg" />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script src="/assets/app.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <a class="brand" href="/"
+          ><img src="/assets/mark.svg" alt="" />SlotPilot</a
+        >
+        <nav>
+          <button id="workspace" class="active">
+            <i data-i="grid"></i>Workspace</button
+          ><button id="activity">
+            <i data-i="pulse"></i>Agent activity<span
+              id="counter"
+              hidden
+            ></span></button
+          ><button id="jump"><i data-i="calendar"></i>Calendar</button>
+        </nav>
+        <div class="right">
+          <a href="/docs" target="_blank" rel="noopener"
+            >API docs <i data-i="external"></i></a
+          ><span id="mode">Demo mode</span
+          ><button class="solid" id="connect">
+            <i data-i="plug"></i>Connect live
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="card assistant">
+        <div class="bar">
+          <span class="spark"><i data-i="spark"></i></span>
+          <h2>Scheduling assistant</h2>
+          <button
+            class="icon"
+            title="New conversation"
+            aria-label="New conversation"
+            id="reset"
+          >
+            <i data-i="edit"></i>
+          </button>
+        </div>
+        <div id="thread" aria-live="polite"></div>
+        <div class="bottom">
+          <form id="composer">
+            <textarea
+              id="prompt"
+              rows="2"
+              aria-label="Message the assistant"
+              maxlength="2000"
+              placeholder="Ask SlotPilot to schedule something…"
+              required
+            ></textarea>
+            <div class="controls">
+              <button
+                type="button"
+                class="icon"
+                id="voice"
+                aria-label="Voice input"
+                title="Voice input"
+              >
+                <i data-i="mic"></i></button
+              ><small id="lang">English &amp; Telugu</small>
+              <button
+                class="send"
+                title="Send message"
+                aria-label="Send message"
+              >
+                <i data-i="up"></i>
+              </button>
+            </div>
+          </form>
+          <div class="note">
+            <i data-i="shield"></i
+            ><span id="hint">Demo changes stay in this tab.</span>
+          </div>
+        </div>
+      </section>
+      <section class="card calendar">
+        <div class="toolbar">
+          <h2 id="month"></h2>
+          <div class="arrows">
+            <button id="prev" class="icon" aria-label="Previous dates">
+              <i data-i="left"></i></button
+            ><button id="next" class="icon" aria-label="Next dates">
+              <i data-i="right"></i>
+            </button>
+          </div>
+          <button class="outline" id="today">Today</button>
+          <label class="outline select"
+            ><select id="view" aria-label="Calendar range">
+              <option value="1">Day</option>
+              <option value="3">3 days</option>
+              <option value="5" selected>5 days</option>
+              <option value="7">Week</option></select
+            ><i data-i="down"></i
+          ></label>
+          <button
+            id="refresh"
+            class="icon"
+            title="Refresh calendar"
+            aria-label="Refresh calendar"
+          >
+            <i data-i="refresh"></i>
+          </button>
+        </div>
+        <div id="dates"></div>
+        <div id="scroll"><div id="grid"></div></div>
+        <div class="legend">
+          <span>Confirmed</span><span>Suggested</span><span>Conflict</span
+          ><small>India time · IST</small>
+        </div>
+      </section>
+    </main>
+    <dialog id="dialog" aria-labelledby="heading">
+      <div class="bar">
+        <h2 id="heading"></h2>
+        <button id="close" class="icon" aria-label="Close">
+          <i data-i="x"></i>
+        </button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+  </body>
+</html>

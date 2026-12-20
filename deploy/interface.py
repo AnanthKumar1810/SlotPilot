@@ -1,0 +1,77 @@
+"""Same-origin reviewer workspace and optional authenticated voice input."""
+
+import asyncio
+import os
+import tempfile
+import wave
+from pathlib import Path
+
+import httpx
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from .voice import transcribe
+
+WEB = Path(__file__).parent / "web"
+HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    ),
+}
+
+
+async def home(request: Request):
+    return FileResponse(WEB / "index.html", headers=HEADERS)
+
+
+def speech(data, key):
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        httpx.Client(timeout=30, trust_env=False, follow_redirects=False) as client,
+    ):
+        path = Path(directory) / "clip.wav"
+        path.write_bytes(data)
+        return transcribe(client, path, key)
+
+
+async def voice(request: Request):
+    auth = request.headers.getlist("authorization")
+    if len(auth) != 1:
+        return JSONResponse({}, 401)
+    try:
+        result = await request.app.state.client.get(
+            "http://127.0.0.1:8000/appointments?limit=1",
+            headers={"Authorization": auth[0]},
+        )
+    except httpx.HTTPError:
+        return JSONResponse({}, 502)
+    if result.status_code != 200:
+        return JSONResponse({}, 401)
+    key = os.getenv("GNANI_API_KEY")
+    if not key:
+        return JSONResponse({}, 503)
+    if request.headers.get("content-type") != "audio/wav":
+        return JSONResponse({}, 415)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 4_000_000:
+            return JSONResponse({}, 413)
+        data.extend(chunk)
+    try:
+        text = await asyncio.to_thread(speech, data, key)
+    except (httpx.HTTPError, ValueError, OSError, wave.Error, EOFError, KeyError):
+        return JSONResponse({}, 422)
+    return JSONResponse({"text": text}, headers=HEADERS)
+
+
+routes = [
+    Route("/", home),
+    Route("/review/voice", voice, methods=["POST"]),
+    Mount("/assets", app=StaticFiles(directory=WEB)),
+]

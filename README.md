@@ -1,5 +1,15 @@
 # SlotPilot 0.8 · Scheduling agent, REST and MCP
 
+## [Open the interactive workspace](https://slotpilot-review-5ysi.onrender.com/)
+
+Start in **Demo mode**. Select **Resolve a scheduling conflict**, choose an alternative and review the appointment before approving. Click a calendar entry to move or cancel it. The sample calendar and simulated activity reset on reload.
+
+For **Connect live**, use the organizer API_TOKEN provided privately. Credentials stay in page memory. Live actions reach the shared seeded calendar. Select **Find time with Rahul & Priya**, choose a slot, then approve or reject. Open **Agent activity** to see returned tool calls. The calendar refreshes after changes and every minute while visible. Dates use India time.
+
+Microphone input requires a supporting browser and permission. The browser may process speech online. Optional Gnani WAV transcription needs GNANI_API_KEY on the gateway and an authenticated live session. Recording and transcription leave the message editable until you send it. Use fictional data only.
+
+The interface ships with the Docker gateway. A local development server on the individual REST port only serves the API. For browser regression instructions see [the reviewer test](evaluation/reviewer_ui.py).
+
 ## Reviewer quick start
 
 [REST docs](https://slotpilot-review-5ysi.onrender.com/docs) · [Readiness](https://slotpilot-review-5ysi.onrender.com/ready) · [OpenAPI](https://slotpilot-review-5ysi.onrender.com/openapi.json)

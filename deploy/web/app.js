@@ -1,0 +1,645 @@
+import { sample, simulate } from "./demo.js";
+import { voiceDialog } from "./voice.js";
+const $ = (id) => document.getElementById(id);
+const icons = {
+  grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  pulse: "M2 12h5l3-9 4 18 3-9h5",
+  plug: "m14 4 6 6M8 10l6 6M5 13l6 6M9 17l-4 4m7-13 4-4m0 8 4-4M6 14a5 5 0 0 0 7 4l3-3-7-7z",
+  external: "M14 3h7v7m0-7L10 14m0-10H4v16h16v-6",
+  spark:
+    "M10 3Q10 12 2 12Q10 12 10 21Q10 12 18 12Q10 12 10 3ZM19 2v6m-3-3h6m-3 11v5m-2.5-2.5h5",
+  edit: "M12 4H5Q3 4 3 6v13q0 2 2 2h13q2 0 2-2v-7M17 4l3 3m-9 9-4 1 1-4L18 3q1-1 2 0l1 1q1 1 0 2z",
+  left: "m15 6-6 6 6 6",
+  right: "m9 6 6 6-6 6",
+  down: "m6 9 6 6 6-6",
+  up: "M12 20V4m-7 7 7-7 7 7",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3",
+  shield: "M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5ZM8 12l3 3 5-6",
+  refresh: "M20 11a8 8 0 1 0-2 7m2-13v6h-6",
+  x: "m6 6 12 12M6 18 18 6",
+  calendar:
+    "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2zM7 3v4m10-4v4M3 10h18m-13 5h4m-2-2v4",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2",
+  language: "M2 5h13m-7-3v3m4 0Q11 14 3 17m2-9q1 5 7 8m0 5 5-12 5 12m-8-4h6",
+};
+const icon = (k) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
+document
+  .querySelectorAll("[data-i]")
+  .forEach((n) => (n.outerHTML = icon(n.dataset.i)));
+const esc = (x) =>
+  String(x ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const DAY = 86400000,
+  H = 3600000,
+  zone = 5.5 * H;
+const start = (x) => Math.floor((+new Date(x) + zone) / DAY) * DAY - zone;
+const today = () => start(Date.now());
+const fmt = (t, opts) =>
+  new Date(t).toLocaleString("en-US", { timeZone: "Asia/Kolkata", ...opts });
+const time = (t) =>
+  fmt(t, { hour: "numeric", minute: "2-digit" }).replace(":00 ", " ");
+const date = (t) =>
+  fmt(t, { weekday: "short", month: "short", day: "numeric" });
+const range = (e) => time(e.starts_at) + " – " + time(e.ends_at);
+const pretty = (e) => date(e.starts_at) + " · " + range(e) + " IST";
+const parse = (t) => Date.parse(t);
+const names = {
+  "00000000-0000-0000-0000-000000000002": "Rahul",
+  "00000000-0000-0000-0000-000000000003": "Priya",
+};
+const guests = (e) => (e.member_ids || []).map((id) => names[id] || id);
+const colors = ["#735ed5", "#288874", "#dc8758", "#477cbb", "#bd658b"];
+const shades = ["", "sky", "mint", "peach", "rose"];
+let token = "",
+  session = null,
+  busy = false,
+  serial = 0,
+  logs = [],
+  events = sample(today()),
+  offers = [],
+  pending = null,
+  slots = [],
+  draft = {},
+  focus = today(),
+  notice;
+const cols = () => Number($("view").value);
+const thread = $("thread"),
+  dlg = $("dialog"),
+  content = $("content"),
+  prompt = $("prompt");
+function sizeCalendar() {
+  const small = innerWidth <= 680;
+  for (const o of $("view").options) o.disabled = small && Number(o.value) > 3;
+  if (small && cols() > 3) $("view").value = "3";
+}
+sizeCalendar();
+const scenarios = [
+  [
+    "calendar",
+    "",
+    "Find time with Rahul & Priya",
+    "Find a 45-minute slot with Rahul and Priya tomorrow afternoon",
+  ],
+  [
+    "clock",
+    "amber",
+    "Resolve a scheduling conflict",
+    "Book Design sync tomorrow at 10 AM for 60 minutes",
+  ],
+  [
+    "language",
+    "teal",
+    "Try a Telugu-English request",
+    "Rahul tho repu afternoon meeting schedule cheyyi.",
+  ],
+];
+function toast(s) {
+  $("toast").textContent = s;
+  $("toast").hidden = false;
+  clearTimeout(notice);
+  notice = setTimeout(() => ($("toast").hidden = true), 4500);
+}
+function modal(title, html) {
+  $("heading").textContent = title;
+  content.innerHTML = html;
+  if (!dlg.open) dlg.showModal();
+}
+$("close").onclick = () => dlg.close();
+function showLog() {
+  modal(
+    "Agent activity",
+    `<p>${token ? "Tool events returned by the live agent." : "Simulated steps for this sample calendar."} Newest first.</p>` +
+      (logs
+        .map(
+          (l) =>
+            `<div class="entry"><small>${esc(l.route)} · ${l.when}</small><strong>${esc(l.msg)}</strong>${l.steps.map((s) => `<div class="line"><code>${esc(s.tool || "Discovered " + s.discovered + " tools")}</code><small>${esc(s.outcome ?? "")}</small></div>`).join("")}<small>${esc(l.state)} · ${l.ms} ms</small></div>`,
+        )
+        .join("") || "<p>Send a request to see its steps here.</p>") +
+      '<div class="actions"><a class="outline" href="/docs" target="_blank" rel="noopener">API docs ↗</a></div>',
+  );
+}
+$("activity").onclick = showLog;
+$("workspace").onclick = () => thread.scrollIntoView({ block: "center" });
+$("jump").onclick = () =>
+  document.querySelector(".calendar").scrollIntoView({ behavior: "smooth" });
+function ensureVisible() {
+  if (innerWidth <= 900)
+    document.querySelector(".assistant").scrollIntoView({ block: "center" });
+}
+function eventDetails(e) {
+  const people = guests(e);
+  modal(
+    e.kind === "conflict"
+      ? "Conflict"
+      : e.kind === "offer"
+        ? "Proposed time"
+        : "Meeting details",
+    `<h2>${esc(e.title)}</h2><p>${esc(pretty(e))}</p><p>${people.length ? "Guests · " + esc(people.join(", ")) : "No guests listed"}</p>${e.id ? "<p><small>" + esc(e.id) + "</small></p>" : ""}<div class="actions"></div>`,
+  );
+  const actions = content.querySelector(".actions");
+  function action(label, cb) {
+    let b = document.createElement("button");
+    b.className = "outline";
+    b.textContent = label;
+    b.onclick = () => {
+      dlg.close();
+      ensureVisible();
+      cb();
+    };
+    actions.append(b);
+  }
+  if (e.kind)
+    action("Review in chat", () => (thread.scrollTop = thread.scrollHeight));
+  else {
+    action("Reschedule", () => {
+      prompt.value = "Move " + e.title + " to tomorrow at 4 PM";
+      prompt.focus();
+    });
+    action("Cancel meeting", () => send("Cancel " + e.title));
+  }
+}
+function renderCalendar(go = false) {
+  const count = cols(),
+    first = focus - (count > 1 ? 1 : 0) * DAY,
+    last = first + (count - 1) * DAY;
+  const month = (t) => fmt(t, { month: innerWidth < 681 ? "short" : "long" });
+  $("month").textContent =
+    (month(first) === month(last)
+      ? month(first)
+      : fmt(first, { month: "short" }) +
+        " – " +
+        fmt(last, { month: "short" })) +
+    " " +
+    fmt(last, { year: "numeric" });
+  document.documentElement.style.setProperty("--cols", count);
+  const dates = $("dates"),
+    grid = $("grid"),
+    sc = $("scroll");
+  const unit = Math.max(65, Math.min(100, Math.round(sc.clientHeight / 8.4)));
+  grid.style.setProperty("--hour", unit + "px");
+  dates.innerHTML = "<small>IST</small>";
+  grid.innerHTML =
+    '<div class="times">' +
+    Array.from(
+      { length: 24 },
+      (_, i) =>
+        "<span>" + (i % 12 || 12) + (i < 12 ? " AM" : " PM") + "</span>",
+    ).join("") +
+    "</div>";
+  for (let i = 0; i < count; i++) {
+    const day = first + i * DAY,
+      current = day === today() ? " current" : "";
+    const btn = document.createElement("button");
+    btn.className = "date" + current;
+    btn.innerHTML =
+      fmt(day, { weekday: "short" }) +
+      "<b>" +
+      fmt(day, { day: "numeric" }) +
+      "</b>";
+    btn.title = date(day);
+    btn.onclick = () => {
+      focus = day;
+      $("view").value = "1";
+      renderCalendar(true);
+    };
+    dates.append(btn);
+    const col = document.createElement("div");
+    col.className = "day" + current;
+    const entries = [...events, ...offers].filter(
+      (e) => parse(e.starts_at) < day + DAY && parse(e.ends_at) > day,
+    );
+    for (const e of entries) {
+      const a = Math.max(day, parse(e.starts_at)),
+        b = Math.min(day + DAY, parse(e.ends_at)),
+        height = ((b - a) / H) * unit;
+      const item = document.createElement("button");
+      const hue = e.shade ?? shades[e.title.length % 5];
+      item.className =
+        "event " + hue + " " + (e.kind || "") + (height < 55 ? " compact" : "");
+      item.style.top = ((a - day) / H) * unit + 2 + "px";
+      item.style.height = Math.max(20, height - 4) + "px";
+      if (
+        entries.some(
+          (other) =>
+            other !== e &&
+            Boolean(other.kind) !== Boolean(e.kind) &&
+            parse(other.starts_at) < b &&
+            parse(other.ends_at) > a,
+        )
+      ) {
+        item.style.width = "calc(50% - 4px)";
+        item.style.left = e.kind ? "50%" : "2px";
+      }
+      item.title = e.title + " · " + pretty(e);
+      const people = guests(e);
+      item.innerHTML =
+        "<b>" +
+        esc(e.title) +
+        "</b>" +
+        (height > 38 ? "<small>" + esc(range(e)) + "</small>" : "") +
+        (height > 86 && people.length
+          ? '<div class="people">' +
+            people
+              .slice(0, 4)
+              .map(
+                (p, j) =>
+                  `<span class="avatar" style="background:${colors[(i + j) % 5]}">${esc(
+                    p
+                      .split(" ")
+                      .map((w) => w[0])
+                      .join("")
+                      .slice(0, 2)
+                      .toUpperCase(),
+                  )}</span>`,
+              )
+              .join("") +
+            "</div>"
+          : "");
+      item.onclick = () => eventDetails(e);
+      col.append(item);
+    }
+    if (current) {
+      let n = document.createElement("div");
+      n.className = "now";
+      n.style.top = ((Date.now() - day) / H) * unit + "px";
+      col.append(n);
+    }
+    grid.append(col);
+  }
+  if (go) {
+    const target = offers[0]?.starts_at;
+    sc.scrollTop = target
+      ? Math.max(0, ((parse(target) - start(target)) / H - 1.5) * unit)
+      : unit * 8.55;
+  }
+}
+function move(d) {
+  focus += d * cols() * DAY;
+  renderCalendar();
+}
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(1);
+$("view").onchange = () => renderCalendar(true);
+$("today").onclick = () => {
+  focus = today();
+  renderCalendar(true);
+};
+window.addEventListener("resize", () => {
+  sizeCalendar();
+  renderCalendar();
+});
+async function request(path, body, key = token) {
+  const response = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      Authorization: "Bearer " + key,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!response.ok)
+    throw Error(
+      {
+        401: "Check the organizer API token.",
+        403: "Access denied.",
+        409: "This proposal changed or expired. Ask again.",
+        422: "Check your input and retry.",
+      }[response.status] ||
+        "Request failed (" +
+          response.status +
+          "). Check the calendar before retrying.",
+    );
+  return response.json();
+}
+async function calendar(key) {
+  let rows = [];
+  for (let page = 0; page < 50; page++) {
+    const more = await request(
+      "/appointments?limit=100&offset=" + page * 100,
+      null,
+      key,
+    );
+    rows.push(...more);
+    if (more.length < 100) return rows;
+  }
+  throw Error("Too many meetings to display safely.");
+}
+async function refresh(manual = false) {
+  const n = ++serial;
+  try {
+    const data = token ? await calendar(token) : events;
+    if (n !== serial) return;
+    events = data;
+    renderCalendar();
+    if (manual) toast("Calendar refreshed");
+  } catch (e) {
+    if (n === serial) toast(e.message);
+  }
+}
+$("refresh").onclick = () => refresh(true);
+setInterval(() => {
+  if (!document.hidden && !busy) refresh();
+}, 60000);
+function toggle(key, rows) {
+  token = key;
+  serial++;
+  events = rows;
+  logs = [];
+  $("counter").hidden = true;
+  $("mode").classList.toggle("live", !!key);
+  $("mode").textContent = key ? "Live mode" : "Demo mode";
+  $("connect").innerHTML = icon("plug") + (key ? "Disconnect" : "Connect live");
+  $("hint").textContent = key
+    ? "Live calendar · Review changes before approval."
+    : "Demo changes stay in this tab.";
+  focus = today();
+  reset();
+  renderCalendar(true);
+}
+$("connect").onclick = () => {
+  if (busy) return toast("Wait for the current request to finish.");
+  if (token) {
+    toggle("", sample(today()));
+    toast("Disconnected. Sample calendar restored.");
+    return;
+  }
+  modal(
+    "Connect live calendar",
+    `<p>Use the organizer API_TOKEN from the SlotPilot operator. Never enter a Gemini or Gnani key.</p><form id="auth"><label>Organizer token<input id="token" type="password" required autocomplete="off" spellcheck="false" maxlength="256"></label><p>Held in memory until you disconnect or reload. This opens the shared demo calendar. Use fictional meeting details only.</p><p class="error" id="auth-error" role="alert"></p><button class="primary">Connect calendar</button></form>`,
+  );
+  $("token").focus();
+  $("auth").onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget,
+      btn = form.querySelector("button"),
+      key = $("token").value.trim();
+    if (!key) return;
+    btn.disabled = true;
+    btn.textContent = "Connecting…";
+    try {
+      const rows = await calendar(key);
+      if (!dlg.open || !form.isConnected) return;
+      toggle(key, rows);
+      dlg.close();
+      toast("Connected to the live calendar");
+    } catch (err) {
+      form.querySelector(".error").textContent = err.message;
+      btn.disabled = false;
+      btn.textContent = "Connect calendar";
+    }
+  };
+};
+dlg.addEventListener("close", () => {
+  content.replaceChildren();
+});
+function reset() {
+  if (busy) return;
+  session = null;
+  offers = [];
+  slots = [];
+  draft = {};
+  pending = null;
+  prompt.value = "";
+  thread.className = "empty";
+  thread.innerHTML = `<div class="welcome"><div class="art"></div><h1>What can I schedule?</h1><p>Tell me who, when, and for how long.</p><div class="scenarios">${scenarios.map(([symbol, color, title]) => `<button><span class="tile ${color}">${icon(symbol)}</span>${title}${icon("arrow")}</button>`).join("")}</div></div>`;
+  thread.querySelectorAll("button").forEach(
+    (b, i) =>
+      (b.onclick = () => {
+        if (i === 1 && token) {
+          const conflict = events.find(
+            (e) =>
+              parse(e.starts_at) > Date.now() &&
+              parse(e.starts_at) % 60000 === 0,
+          );
+          if (conflict) {
+            const t = conflict.starts_at,
+              when = new Date(parse(t) + zone).toISOString().slice(0, 10);
+            send(
+              "Book Design sync " + when + " at " + time(t) + " for 60 minutes",
+            );
+            return;
+          }
+          modal(
+            "Create a conflict scenario",
+            '<p>Your live calendar has no upcoming meeting to overlap. Approve a team meeting first, then start a new conversation and choose this scenario again.</p><button class="primary" id="create">Preview a team meeting</button>',
+          );
+          $("create").onclick = () => {
+            dlg.close();
+            send(
+              "Find a 45-minute slot with Rahul and Priya tomorrow afternoon, then book the first one",
+            );
+          };
+          return;
+        }
+        send(scenarios[i][3]);
+      }),
+  );
+  renderCalendar();
+}
+$("reset").onclick = reset;
+function append(cls, html) {
+  const node = document.createElement("div");
+  node.className = cls;
+  node.innerHTML = html;
+  thread.append(node);
+  return node;
+}
+function choices(options) {
+  const bar = append("actions removable", "");
+  for (const [label, cb] of options) {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = label;
+    b.onclick = cb;
+    bar.append(b);
+  }
+}
+function reply(r, message) {
+  pending = null;
+  offers = [];
+  slots = r.result?.slots?.slice(0, 3) || [];
+  if (r.status !== "confirm")
+    append(
+      "bubble",
+      esc(
+        r.status === "conflict" && slots.length
+          ? "That time overlaps another meeting. The first open alternative starts at " +
+              pretty(slots[0]) +
+              "."
+          : r.message,
+      ),
+    );
+  if (r.status === "confirm" && r.proposal) {
+    pending = {
+      message,
+      request_id: r.request_id,
+      session_id: r.session_id,
+      approval: r.proposal,
+    };
+    const args = { ...r.target, ...r.proposal.arguments };
+    const label = {
+      book_appointment: "Book meeting",
+      reschedule_appointment: "Reschedule meeting",
+      cancel_appointment: "Cancel meeting",
+      add_member: "Add guest",
+      remove_member: "Remove guest",
+    }[r.proposal.tool];
+    const box = append(
+      "actionbox",
+      `<small>Approval required · ${esc(label)}</small><strong>${esc(args.title)}</strong>${esc(pretty(args))}<div>${esc(guests(args).join(", "))}</div>${args.member_id ? "<div>Guest · " + esc(names[args.member_id] || args.member_id) + "</div>" : ""}<div class="actions removable"><button class="primary">Approve</button><button class="outline">Reject</button></div>`,
+    );
+    box.querySelector(".primary").onclick = () => send("Approve", pending);
+    box.querySelector(".outline").onclick = () => send("Reject proposal");
+    offers = [{ ...args, kind: "offer", title: args.title }];
+    if (
+      r.proposal.tool === "book_appointment" &&
+      parse(args.ends_at) - parse(args.starts_at) !== H
+    )
+      choices([["Make it an hour", () => send("Actually, make it an hour.")]]);
+  } else if (slots.length) {
+    offers = slots.map((s, i) => ({
+      ...s,
+      kind: "offer",
+      title: "Option " + (i + 1),
+    }));
+    if (r.status === "conflict" && r.requested)
+      offers.unshift({
+        ...r.requested,
+        title: "Conflict · " + r.requested.title,
+        kind: "conflict",
+      });
+    choices(
+      slots.map((s, i) => [
+        date(s.starts_at) + " · " + range(s),
+        () => send(["First", "Second", "Third"][i] + " one."),
+      ]),
+    );
+    if (r.status === "conflict" && r.requested && !r.requested.id)
+      choices([
+        [
+          "Name the first option Project Discussion",
+          () => send("Yeah, call it Project Discussion."),
+        ],
+      ]);
+  } else if (r.result?.appointments) {
+    for (const e of r.result.appointments.slice(0, 12))
+      choices([[e.title + " · " + pretty(e), () => eventDetails(e)]]);
+  } else if (r.status === "clarify" && /how long|duration/i.test(r.message)) {
+    choices([
+      ["30 min + Priya", () => send("Half an hour. Priya ni kuda add cheyyi.")],
+      ["45 min", () => send("45 minutes")],
+    ]);
+  }
+  if (offers.length || r.result?.starts_at) {
+    const t = (offers[0] || r.result).starts_at;
+    focus = start(t);
+    renderCalendar(true);
+    if (!offers.length)
+      $("scroll").scrollTop = Math.max(
+        0,
+        ((parse(t) - focus) / H - 1.5) *
+          parseFloat($("grid").style.getPropertyValue("--hour")),
+      );
+    if (innerWidth <= 900)
+      choices([["View calendar", () => $("jump").click()]]);
+  } else renderCalendar();
+}
+async function send(raw, approval = null) {
+  const message = raw.trim();
+  if (!message || busy) return;
+  if (
+    !approval &&
+    pending &&
+    /^(yes|yep|yeah|avunu|confirm|book it|ok confirm|go ahead)[.!]?$/i.test(
+      message,
+    )
+  )
+    approval = pending;
+  if (thread.classList.contains("empty")) {
+    thread.className = "";
+    thread.replaceChildren();
+  }
+  thread.querySelectorAll(".removable").forEach((b) => b.remove());
+  append("bubble user", esc(message));
+  const wait = append("bubble", "Checking…");
+  thread.scrollTop = thread.scrollHeight;
+  busy = true;
+  prompt.value = "";
+  $("reset").disabled = true;
+  document.querySelector(".send").disabled = true;
+  const t = performance.now();
+  const payload = approval || {
+    message,
+    session_id: session,
+    request_id: crypto.randomUUID(),
+  };
+  try {
+    const r = token
+      ? await request("/agent/chat", payload)
+      : simulate(payload, { events, draft, slots, pending, day: today() });
+    session = r.session_id;
+    wait.remove();
+    logs.unshift({
+      msg: message,
+      state: r.status,
+      steps: r.trace || [],
+      route: token ? r.planner : "Demo simulation",
+      ms: Math.round(performance.now() - t),
+      when: time(Date.now()),
+    });
+    $("counter").hidden = false;
+    $("counter").textContent = logs.length;
+    reply(r, payload.message);
+    const b = append("log", "");
+    const link = document.createElement("button");
+    link.innerHTML =
+      icon("pulse") +
+      esc(token ? r.planner : "Demo") +
+      " · " +
+      (r.trace || []).filter((x) => x.tool).length +
+      (r.trace?.filter((x) => x.tool).length === 1
+        ? " tool step "
+        : " tool steps ") +
+      icon("right");
+    link.onclick = showLog;
+    b.append(link);
+    if (
+      r.status === "completed" ||
+      r.status === "conflict" ||
+      r.status === "unverified"
+    )
+      await refresh();
+  } catch (err) {
+    wait.remove();
+    append(
+      "bubble error",
+      esc(err.message) + " Check the calendar before retrying.",
+    );
+    pending = null;
+    session = null;
+    offers = [];
+    await refresh();
+  } finally {
+    busy = false;
+    $("reset").disabled = false;
+    document.querySelector(".send").disabled = false;
+    thread.scrollTop = thread.scrollHeight;
+  }
+}
+$("composer").onsubmit = (e) => {
+  e.preventDefault();
+  send(prompt.value);
+};
+prompt.onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    send(prompt.value);
+  }
+};
+$("voice").onclick = () => voiceDialog({ modal, dlg, content, token, prompt });
+reset();
+renderCalendar(true);

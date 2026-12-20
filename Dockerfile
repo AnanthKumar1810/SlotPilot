@@ -19,5 +19,6 @@ CMD ["sh","-ec","python -m alembic upgrade head && python -m pytest -p no:cachep
 
 FROM runtime AS gateway
 COPY deploy/*.py deploy/
+COPY deploy/web/ deploy/web/
 COPY database/grants.sql database/
 CMD ["python","-m","deploy.entrypoint"]

@@ -19,6 +19,8 @@ from starlette.routing import Route
 
 from slotpilot.access import provision
 
+from .interface import routes as interface_routes
+
 SERVICES = {
     8000: "slotpilot.api:app",
     8001: "slotpilot.mcp_server:create_app",
@@ -323,11 +325,12 @@ def main():
     bootstrap()
     app = Starlette(
         routes=[
+            *interface_routes,
             Route(
                 "/{path:path}",
                 proxy,
                 methods=["HEAD", "GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-            )
+            ),
         ],
         lifespan=lifespan,
     )

@@ -149,7 +149,16 @@ async def chat(body: Chat, request: Request, user: Caller):
     run.recent = recent
     run.actor = str(actor)
     try:
-        if model and affirmative and not approval:
+        if (
+            model
+            and text in {"reject proposal", "discard proposal", "no"}
+            and approval is None
+        ):
+            run.route = "deterministic"
+            result = run.answer(
+                "clarify", "No changes made. Any pending proposal has been discarded."
+            )
+        elif model and affirmative and not approval:
             run.route = "deterministic"
             result = run.answer(
                 "clarify",

@@ -176,3 +176,39 @@ def test_voice_review_before_sending(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _: "SEND")
     voice.main()
     assert len(calls) == 3
+
+
+def test_web_assets_and_voice_access(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from deploy import interface
+
+    app = Starlette(routes=interface.routes)
+    app.state.client = AsyncMock()
+    client = TestClient(app)
+    response = client.get("/")
+    assert "Scheduling assistant" in response.text
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    for path in ("app.js", "demo.js", "voice.js", "flight.svg", "mark.svg", "app.css"):
+        assert client.get("/assets/" + path).status_code == 200
+    assert client.post("/review/voice").status_code == 401
+    app.state.client.get.return_value.status_code = 401
+    headers = {"Authorization": "Bearer example", "Content-Type": "audio/wav"}
+    assert client.post("/review/voice", headers=headers).status_code == 401
+    app.state.client.get.return_value.status_code = 200
+    monkeypatch.delenv("GNANI_API_KEY", raising=False)
+    assert client.post("/review/voice", headers=headers).status_code == 503
+    monkeypatch.setenv("GNANI_API_KEY", "private")
+    monkeypatch.setattr(interface, "speech", lambda data, key: "Test transcript")
+    assert client.post("/review/voice", headers=headers, content=b"demo").json() == {
+        "text": "Test transcript"
+    }
+    assert (
+        client.post(
+            "/review/voice", headers=headers, content=b"a" * 4000001
+        ).status_code
+        == 413
+    )

@@ -1,0 +1,27 @@
+<svg viewBox="0 0 480 176" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="paper" x1="0" y1="0" x2="1" y2=".9"><stop stop-color="#e1d8ff"/><stop offset=".52" stop-color="#a494ff"/><stop offset="1" stop-color="#6141ec"/></linearGradient>
+<linearGradient id="wing" x1="0" y1=".3" x2=".75" y2="1"><stop stop-color="#b9adff"/><stop offset="1" stop-color="#6b4df1"/></linearGradient>
+<linearGradient id="crease" x2=".7" y2="1"><stop stop-color="#9679fe"/><stop offset="1" stop-color="#4127bd"/></linearGradient>
+<linearGradient id="cloud" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="blur" x="-60%" y="-100%" width="220%" height="300%"><feGaussianBlur stdDeviation="6"/></filter>
+<path id="star" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9" />
+</defs>
+<g fill="url(#cloud)">
+<path d="M-5 100Q10 83 35 93A42 42 0 0 1 115 110Q146 97 160 144H-5Z"/>
+<path d="M325 116Q335 80 380 92A38 38 0 0 1 450 73Q470 60 490 77V133H325Z"/>
+<path d="M10 154Q20 110 74 131Q97 85 139 127Q161 116 197 164H10Z"/>
+<path d="M270 154Q280 118 331 123Q351 88 388 113Q439 75 469 110L490 104V165Z"/>
+</g>
+<path d="M-20 107C49 175 165 123 132 90C104 63 64 149 186 119L220 106" fill="none" stroke="#9684e9" stroke-width="1.7" stroke-dasharray="4 6" stroke-linecap="round"/>
+<ellipse cx="246" cy="142" rx="52" ry="6" fill="#8369ee" opacity=".19" filter="url(#blur)"/>
+<g stroke-linejoin="round">
+<path d="m161 68 154-45-93 106-10-44Z" fill="url(#crease)"/>
+<path d="M161 68 315 23 212 85Z" fill="url(#paper)" stroke="#c3b6ff"/>
+<path d="m222 129 13-38 27 6Z" fill="#4832b4"/>
+<path d="M229 91 315 23 274 116Z" fill="url(#wing)"/>
+<path d="m229 91 86-68-103 62 83-47Z" fill="#dfd7ff" opacity=".85"/>
+<path d="m230 91 44 25 41-93" fill="none" stroke="#8771ff" stroke-width="1.2"/>
+</g>
+<g fill="#8971ff"><use href="#star" x="161" y="34"/><use href="#star" x="330" y="87"/><use href="#star" transform="translate(346 73) scale(.55)"/><circle cx="119" cy="57" r="2" opacity=".5"/><circle cx="360" cy="39" r="2" opacity=".5"/><circle cx="191" cy="132" r="2" opacity=".5"/></g>
+</svg>

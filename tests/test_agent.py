@@ -629,3 +629,41 @@ def test_missing_or_unrecognized_window_details_do_not_trigger_search():
     for message in ["0 minutes", "25 hours", "30 minutes and add Unknown", "yes"]:
         assert "clarify" in window.followup(message, context, {}, now)
     assert window.followup("30 minutes", {}, {}, now) is None
+
+
+def test_reviewer_rejection_invalidates_both_approval_paths(clients, monkeypatch):
+    client, rest, _ = clients
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    monkeypatch.setattr(
+        planner,
+        "plan",
+        AsyncMock(
+            return_value={
+                "tool": "book_appointment",
+                "arguments": {
+                    "title": "Design review",
+                    "starts_at": "2035-06-01T15:00:00Z",
+                    "ends_at": "2035-06-01T16:00:00Z",
+                },
+            }
+        ),
+    )
+    preview = ask(client, BOOK)
+    sid = preview["session_id"]
+    assert preview["status"] == "confirm"
+    assert "discarded" in ask(client, "Reject proposal", session_id=sid)["message"]
+    assert ask(client, "Yes", session_id=sid)["status"] == "clarify"
+    assert (
+        client.post(
+            CHAT,
+            json={
+                "message": BOOK,
+                "session_id": sid,
+                "request_id": preview["request_id"],
+                "approval": preview["proposal"],
+            },
+        ).status_code
+        == 409
+    )
+    assert rest.get("/appointments").json() == []
