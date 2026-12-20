@@ -19,6 +19,7 @@ from starlette.routing import Route
 
 from slotpilot.access import provision
 
+from . import release
 from .interface import routes as interface_routes
 
 SERVICES = {
@@ -225,9 +226,18 @@ async def lifespan(app):
                 check_demo(app, getattr(app.state, "probe_token", None))
             )
             app.state.probe_token = None
+            check = asyncio.create_task(
+                release.run(
+                    app, *getattr(app.state, "release_args", (None, None, None))
+                )
+            )
+            app.state.release_args = (None, None, None)
             try:
                 yield
             finally:
+                check.cancel()
+                with suppress(asyncio.CancelledError):
+                    await check
                 probe.cancel()
                 with suppress(asyncio.CancelledError):
                     await probe
@@ -322,6 +332,12 @@ def main():
     probe_token = None
     if os.getenv("SLOTPILOT_VERIFY_DEMO") == "1":
         probe_token = os.getenv("API_TOKEN")
+    mode = os.getenv("SLOTPILOT_RELEASE_CHECK")
+    args = (
+        (mode, os.getenv("API_TOKEN"), os.getenv("DEMO_PRIYA_TOKEN"))
+        if mode in {"voice", "booking", "both"}
+        else (None, None, None)
+    )
     bootstrap()
     app = Starlette(
         routes=[
@@ -343,6 +359,8 @@ def main():
         ws="none",
         timeout_graceful_shutdown=5,
     )
+    app.state.release_args = args
+    del args
     app.state.probe_token = probe_token
     del probe_token
     app.state.failure = None

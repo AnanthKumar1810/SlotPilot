@@ -5,12 +5,17 @@ CHROMIUM_PATH to a local Chromium binary. Supply API_TOKEN privately.
 Run python evaluation/reviewer_ui.py. This books and cancels a test meeting.
 """
 
+import io
 import os
+import wave
 
 from playwright.sync_api import expect, sync_playwright
 
 with sync_playwright() as w:
-    b = w.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
+    b = w.chromium.launch(
+        executable_path=os.environ.get("CHROMIUM_PATH"),
+        args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    )
     p = b.new_page(viewport={"width": 1440, "height": 900})
     p.set_default_timeout(5000)
     errors = []
@@ -130,6 +135,35 @@ with sync_playwright() as w:
         btn("Approve")
         last("Cancelled")
         count(0)
+        uploads = []
+
+        def mock_speech(route):
+            request = route.request
+            assert (
+                request.headers["authorization"] == "Bearer " + os.environ["API_TOKEN"]
+            )
+            with wave.open(io.BytesIO(request.post_data_buffer)) as clip:
+                assert clip.getframerate() == 16000 and clip.getnchannels() == 1
+                assert 0 < clip.getnframes() <= 25 * 16000
+            uploads.append(True)
+            route.fulfill(json={"text": "List my meetings"})
+
+        p.route("**/review/voice", mock_speech)
+        click("#voice")
+        click("#content summary")
+        btn("Record clip")
+        expect(p.locator("#capture")).to_have_text("Stop recording")
+        p.wait_for_timeout(1000)
+        btn("Stop recording")
+        expect(p.locator("#preview")).to_be_visible()
+        assert not uploads
+        btn("Transcribe")
+        expect(p.locator("#content textarea")).to_have_value("List my meetings")
+        assert uploads == [True]
+        p.fill("#content textarea", "List my meetings today")
+        btn("Insert into chat")
+        expect(p.locator("#prompt")).to_have_value("List my meetings today")
+        print("Microphone capture, WAV encoding, mock transcription and review passed")
         assert p.evaluate("localStorage.length===0 && sessionStorage.length===0")
         click("#connect")
         expect(p.locator("#mode")).to_have_text("Demo mode")

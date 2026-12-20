@@ -6,7 +6,7 @@ Start in **Demo mode**. Select **Resolve a scheduling conflict**, choose an alte
 
 For **Connect live**, use the organizer API_TOKEN provided privately. Credentials stay in page memory. Live actions reach the shared seeded calendar. Select **Find time with Rahul & Priya**, choose a slot, then approve or reject. Open **Agent activity** to see returned tool calls. The calendar refreshes after changes and every minute while visible. Dates use India time.
 
-Microphone input requires a supporting browser and permission. The browser may process speech online. Optional Gnani WAV transcription needs GNANI_API_KEY on the gateway and an authenticated live session. Recording and transcription leave the message editable until you send it. Use fictional data only.
+Microphone input requires a supporting browser and permission. The browser may process speech online. For Gnani, connect live and open Voice input → Gnani · Telugu-English. Record a clip (25 seconds) or select a WAV (30 seconds, under 4 MB), listen back, then choose Transcribe. This step sends the audio to Gnani and requires GNANI_API_KEY on the gateway. Recording and transcription leave the message editable until you send it. Use fictional data only.
 
 The interface ships with the Docker gateway. A local development server on the individual REST port only serves the API. For browser regression instructions see [the reviewer test](evaluation/reviewer_ui.py).
 

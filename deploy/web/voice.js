@@ -1,3 +1,39 @@
+async function wav(blob) {
+  const offline = new OfflineAudioContext(1, 1, 16000);
+  const buffer = await offline.decodeAudioData(await blob.arrayBuffer());
+  if (buffer.duration > 30) throw Error("Too long");
+  const mix = new OfflineAudioContext(1, buffer.length, 16000);
+  const source = mix.createBufferSource();
+  source.buffer = buffer;
+  source.connect(mix.destination);
+  source.start();
+  const samples = (await mix.startRendering()).getChannelData(0);
+  const bytes = samples.length * 2;
+  const view = new DataView(new ArrayBuffer(44 + bytes));
+  const tag = (offset, s) =>
+    Array.from(s).forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + bytes, true);
+  tag(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true);
+  view.setUint32(28, 32000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, bytes, true);
+  samples.forEach((v, i) =>
+    view.setInt16(
+      44 + 2 * i,
+      Math.round(Math.min(1, Math.max(-1, v)) * 32767),
+      true,
+    ),
+  );
+  return new Blob([view.buffer], { type: "audio/wav" });
+}
+
 export function voiceDialog({ modal, dlg, content, token, prompt }) {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   modal(
@@ -6,7 +42,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
  <label class="line">Language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
  <button id="record" class="primary">Start listening</button>
  <p id="status" role="status"></p>
- <details><summary>Gnani · Telugu-English WAV</summary><p>Choose a recording of up to 30 seconds. Transcribe uploads the file to Gnani for transliteration. Requires live mode and a configured Gnani key.</p><input type="file" accept=".wav,audio/wav" aria-label="Choose WAV recording"><button id="upload" class="outline">Transcribe</button></details>
+ <details><summary>Gnani · Telugu-English</summary><p>Connect live to record up to 25 seconds or choose a WAV up to 30 seconds. Only Transcribe sends audio to Gnani. Use synthetic data.</p><button id="capture" class="outline">Record clip</button><input type="file" accept=".wav,audio/wav" aria-label="Choose WAV recording"><audio id="preview" style="width:100%" controls hidden></audio><button id="upload" class="outline">Transcribe</button></details>
  <p id="error" class="error"></p>
  <textarea placeholder="Review your transcript…" rows="3" aria-label="Transcript"></textarea>
  <div class="actions"><button id="insert" class="primary">Insert into chat</button></div>`,
@@ -18,6 +54,91 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
     error = el("error"),
     upload = el("upload");
   let active;
+  const controller = new AbortController();
+  const capture = el("capture"),
+    preview = el("preview"),
+    input = content.querySelector("input");
+  const supported = !!(
+    window.MediaRecorder &&
+    window.OfflineAudioContext &&
+    navigator.mediaDevices?.getUserMedia
+  );
+  let file, stream, timer, recorder, url;
+  function select(clip) {
+    if (url) URL.revokeObjectURL(url);
+    preview.hidden = true;
+    preview.removeAttribute("src");
+    file = clip;
+    if (file && file.size <= 4000000) {
+      preview.src = url = URL.createObjectURL(file);
+      preview.hidden = false;
+    }
+  }
+  function lock(busy) {
+    record.disabled = busy || !Speech;
+    capture.disabled = busy || !supported || !token;
+    upload.disabled = input.disabled = busy || !token;
+  }
+  lock(false);
+  input.onchange = () => {
+    error.textContent = "";
+    select(input.files[0]);
+  };
+  function release() {
+    clearTimeout(timer);
+    stream?.getTracks().forEach((t) => t.stop());
+  }
+  controller.signal.addEventListener("abort", () => {
+    release();
+    select(null);
+  });
+  capture.onclick = async () => {
+    if (recorder?.state === "recording") {
+      capture.disabled = true;
+      recorder.stop();
+      return;
+    }
+    lock(true);
+    error.textContent = "";
+    input.value = "";
+    select(null);
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (controller.signal.aborted) {
+        release();
+        return;
+      }
+      recorder = new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      recorder.onstop = async () => {
+        release();
+        if (controller.signal.aborted) return;
+        capture.disabled = true;
+        capture.textContent = "Preparing…";
+        try {
+          const clip = await wav(new Blob(chunks, { type: recorder.mimeType }));
+          if (!controller.signal.aborted) select(clip);
+        } catch {
+          error.textContent = "Could not decode audio. Try a WAV file.";
+        } finally {
+          capture.textContent = "Record clip";
+          lock(false);
+        }
+      };
+      recorder.start();
+      timer = setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, 25000);
+      capture.textContent = "Stop recording";
+      capture.disabled = false;
+    } catch {
+      release();
+      lock(false);
+      error.textContent = "Check microphone permission or choose a WAV file.";
+    }
+  };
+
   if (!Speech) {
     record.disabled = true;
     status.textContent =
@@ -41,12 +162,13 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
       active = null;
       record.textContent = "Start listening";
       status.textContent = "";
-      upload.disabled = false;
+      lock(false);
     };
     error.textContent = "";
     record.textContent = "Stop";
     status.textContent = "Listening…";
-    upload.disabled = true;
+    lock(true);
+    record.disabled = false;
     try {
       mic.start();
     } catch {
@@ -54,7 +176,6 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
       mic.onend();
     }
   };
-  const controller = new AbortController();
   dlg.addEventListener(
     "close",
     () => {
@@ -64,7 +185,6 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
     { once: true },
   );
   upload.onclick = async () => {
-    const file = content.querySelector("input").files[0];
     if (!token) {
       error.textContent = "Connect live first.";
       return;
@@ -73,7 +193,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
       error.textContent = "Choose a WAV file under 4 MB.";
       return;
     }
-    upload.disabled = record.disabled = true;
+    lock(true);
     error.textContent = "Transcribing…";
     try {
       const r = await fetch("/review/voice", {
@@ -97,8 +217,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
     } catch (e) {
       error.textContent = e.message;
     } finally {
-      upload.disabled = false;
-      record.disabled = !Speech;
+      lock(false);
     }
   };
   el("insert").onclick = () => {

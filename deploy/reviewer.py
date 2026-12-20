@@ -92,6 +92,10 @@ async def isolation(a, b):
             )
         finally:
             (await a.delete(path)).raise_for_status()
+            require(
+                (await a.get(path)).raise_for_status().json()["cancelled"],
+                "Cleanup failed",
+            )
     print("PASS MCP booking, REST conflict, two-user REST/MCP isolation and cleanup")
 
 
