@@ -14,7 +14,7 @@ from pydantic import ValidationError, validate_call
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
-from . import access, members, scheduling
+from . import access, members, review_access, scheduling
 from .availability import availability
 from .database import connection_pool
 from .schemas import Appointment, Options
@@ -74,9 +74,11 @@ class SchedulingServer(FastMCP):
 
 
 def dispatch(operation, write, key, params):
-    pool, actor = identity.get()
+    pool, actor, review = identity.get()
     try:
         with pool.connection() as conn:
+            if review:
+                review_access.select_calendar(conn)
             if write:
                 result = access.mutate(conn, actor, key, operation, **params)
             else:
@@ -115,7 +117,9 @@ class BearerAuth:
 
     def lookup(self, token):
         with self.pool.connection() as conn:
-            return access.identify(conn, token)
+            if review_access.authenticate(conn, token):
+                return review_access.OWNER, True
+            return access.identify(conn, token), False
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -125,7 +129,7 @@ class BearerAuth:
         actor = None
         if len(fields) == 2 and fields[0].lower() == "bearer":
             try:
-                actor = await to_thread.run_sync(self.lookup, fields[1])
+                actor, review = await to_thread.run_sync(self.lookup, fields[1])
             except Error:
                 return await JSONResponse({"detail": "Database unavailable"}, 503)(
                     scope, receive, send
@@ -134,7 +138,7 @@ class BearerAuth:
             return await JSONResponse(
                 {"detail": "Invalid token"}, 401, headers={"WWW-Authenticate": "Bearer"}
             )(scope, receive, send)
-        binding = identity.set((self.pool, actor))
+        binding = identity.set((self.pool, actor, review))
         try:
             await self.app(scope, receive, send)
         finally:

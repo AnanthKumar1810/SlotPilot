@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
+from slotpilot import review_access
 from slotpilot.access import provision
 
 from . import guest, guest_store, release
@@ -70,6 +71,8 @@ def start(port, target):
         "PYTHONUNBUFFERED",
         "SSL_CERT_FILE",
     ]
+    if port in (8000, 8001):
+        keep.append(review_access.KEY)
     if port == 8000:
         keep.append("READER_DATABASE_URL")
     if port == 8002:
@@ -346,6 +349,7 @@ def main():
         else (None, None, None)
     )
     bootstrap()
+    review_access.initialize()
     app = Starlette(
         routes=[
             *interface_routes,

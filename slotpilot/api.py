@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import Error
 
-from . import access, guardrails, members
+from . import access, guardrails, members, review_access
 from . import scheduling as service
 from .availability import availability
 from .database import connection_pool
@@ -36,6 +36,11 @@ def actor(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ):
     if credentials and len(request.headers.getlist("authorization")) == 1:
+        if credentials.credentials.startswith("sp_review_") and run(
+            request, review_access.authenticate, credentials.credentials
+        ):
+            request.state.review_calendar = True
+            return review_access.OWNER
         user = run(request, access.identify, credentials.credentials)
         if user:
             return user
@@ -50,6 +55,8 @@ def unavailable(request, exc):
 def run(request, operation, *args, **kwargs):
     try:
         with request.app.state.pool.connection() as conn:
+            if getattr(request.state, "review_calendar", False):
+                review_access.select_calendar(conn)
             return operation(conn, *args, **kwargs)
     except service.Conflict as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -191,6 +198,8 @@ def check(request: Request, body: Window, user: User) -> Options:
 
 @app.get("/reports/{report}")
 def report_data(request: Request, user: User, report: str, limit: int = 50):
+    if getattr(request.state, "review_calendar", False):
+        raise HTTPException(403, "Organizer reports unavailable in the reviewer sandbox")
     try:
         with request.app.state.reader.connection() as conn:
             return guardrails.run_report(conn, user, report, limit)

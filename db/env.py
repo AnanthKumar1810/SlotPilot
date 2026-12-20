@@ -20,6 +20,11 @@ def migrate(**options):
 
 if context.is_offline_mode():
     migrate(url=url, literal_binds=True)
+elif context.config.attributes.get("review_connection") is not None:
+    migrate(
+        connection=context.config.attributes["review_connection"],
+        version_table_schema="sp_review",
+    )
 else:
     engine = create_engine(url, poolclass=NullPool)
     with engine.connect() as connection:
