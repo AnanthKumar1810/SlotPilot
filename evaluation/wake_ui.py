@@ -47,13 +47,32 @@ with sync_playwright() as w:
     run("say('background talking')")
     assert not draft()
     tick = page.clock.fast_forward
+    run("say('background words',false)")
+    assert not draft()
+    run("say('Hey SlotPilot list',false)")
+    assert draft() == "list"
+    run("say('actually just background')")
+    assert not draft()
+    run("say('Hey, Slot Pilot, find a time',false)")
+    assert draft() == "find a time"
+    assert run("document.querySelector('#wake-bar').classList.contains('hearing')")
+    tick(1800)
+    assert run("replies.length") == 0
     run("say('Hey, Slot Pilot, find time with Priya')")
+    assert draft() == "find time with Priya"
     tick(1100)
     run("say('tomor',false)")
+    assert draft() == "find time with Priya tomor"
+    run("say('tomorrow morning',false)")
+    assert draft() == "find time with Priya tomorrow morning"
     tick(2200)
     assert run("replies.length") == 0
     run("say('tomorrow')")
     tick(1300)
+    assert (
+        page.locator(".bubble.user").first.inner_text()
+        == "find time with Priya tomorrow"
+    )
     assert "Option 1" in run("replies[0]"), run("replies")
     assert not run("current.running")
     run("say('approve change')")
@@ -89,12 +108,31 @@ with sync_playwright() as w:
     assert not draft()
     tick(250)
     assert "Standby" in label()
+    for _ in range(3):
+        run("say('Hey SlotPilot list',false)")
+        assert draft() == "list"
+        run("say('Hey SlotPilot list meetings')")
+        tick(1300)
+        resume()
+        tick(20250)
+        assert "Standby" in label()
+    run("say('Hey SlotPilot partial',false);current.onend()")
+    tick(500)
+    assert not draft()
+    run("""window.hideForTest = (value) => {
+        Object.defineProperty(document, 'hidden', {configurable:true,value});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }; say('Hey SlotPilot do not send'); hideForTest(true)""")
+    tick(2000)
+    assert not run("current.running") and not draft()
+    run("hideForTest(false)")
+    assert run("current.running") and "Standby" in label()
     run("say('Hey');say('SlotPilot');say('list meetings')")
     assert draft() == "list meetings"
     assert run("document.documentElement.scrollWidth <= innerWidth")
     run("document.getElementById('wake-stop').click()")
     tick(2000)
-    assert run("replies.length") == 4
+    assert run("replies.length") == 7
     assert not run("current.running")
     page.clock.resume()
     page.fill("#prompt", "")

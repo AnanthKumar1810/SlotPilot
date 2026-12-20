@@ -1177,13 +1177,47 @@ a {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-#wake-bar::before {
-  content: "";
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+#wake-bar.hearing + #prompt {
+  color: #086855;
+}
+.sound {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+}
+.sound i {
+  width: 3px;
+  height: 5px;
+  border-radius: 4px;
   background: currentColor;
+}
+.sound i:nth-child(even) {
+  height: 10px;
+  animation-delay: -0.2s;
+}
+.sound i:nth-child(3) {
+  height: 14px;
+  animation-delay: -0.4s;
+}
+#wake-bar.hearing .sound i {
+  animation-name: hear;
+  animation-duration: 0.5s;
+  animation-direction: alternate;
+  animation-iteration-count: infinite;
+}
+@keyframes hear {
+  from {
+    transform: scaleY(0.35);
+  }
+  to {
+    transform: scaleY(1.25);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #wake-bar.hearing .sound i {
+    animation: none;
+  }
 }
 #wake-bar.awake {
   color: #096654;

@@ -12,8 +12,54 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     sending,
     endTimer,
     phraseText = "",
-    interim = false;
+    interim = false,
+    hearing = false,
+    previewWake = false,
+    previewUntil = 0,
+    reconnecting = false;
+  const hint = prompt.placeholder;
+  function activity(value) {
+    hearing = value;
+    bar.classList.toggle("hearing", value);
+  }
+  function display(text) {
+    prompt.value = text.slice(0, prompt.maxLength);
+    prompt.scrollTop = prompt.scrollHeight;
+  }
+  function discard() {
+    clearTimeout(endTimer);
+    prefix = phraseText = "";
+    interim = previewWake = false;
+    activity(false);
+    display("");
+  }
+  function candidate(text) {
+    return (performance.now() - prefixTime < 2500 ? prefix + " " : "") + text;
+  }
+  // Preview is replaceable. It never arms a command or commits a wake phrase.
+  function preview(text) {
+    const phrase = awake() ? text : candidate(text);
+    const match = wake.exec(phrase);
+    previewWake = !awake() && !!match;
+    interim = !!text && (awake() || previewWake);
+    if (interim) {
+      if (previewWake) previewUntil = performance.now() + silence;
+      clearTimeout(endTimer);
+      if (awake()) extend();
+      const tail = previewWake
+        ? phrase.slice(match.index + match[0].length)
+        : text.replace(wake, " ");
+      display([phraseText, tail.trim()].filter(Boolean).join(" "));
+    } else {
+      display(phraseText);
+    }
+    activity(!!text);
+    paint();
+  }
   function stop(message) {
+    activity(false);
+    previewWake = reconnecting = false;
+    prompt.placeholder = hint;
     turn?.abort();
     turn = null;
     output?.close();
@@ -35,16 +81,27 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   }
   function paint() {
     if (sending) return;
-    if (!awake() && phraseText) {
-      clearTimeout(endTimer);
-      phraseText = "";
-      interim = false;
-      return stop("Incomplete speech. Review the draft before sending.");
-    }
-    bar.classList.toggle("awake", awake());
-    label.textContent = awake()
-      ? "Listening · " + Math.ceil((deadline - performance.now()) / 1000) + "s"
-      : "Standby · Say “Hey SlotPilot”";
+    if (previewWake && performance.now() >= previewUntil) discard();
+    if (!awake() && !previewWake && (phraseText || interim)) discard();
+    const active = awake() || previewWake;
+    bar.classList.toggle("awake", active);
+    prompt.placeholder = active
+      ? "Tell me what to schedule…"
+      : "Say “Hey SlotPilot” to begin";
+    const status = reconnecting
+      ? "Reconnecting mic…"
+      : hearing
+        ? active
+          ? "Listening · Hearing you…"
+          : "Checking wake phrase…"
+        : phraseText
+          ? "Listening · Finishing…"
+          : active
+            ? "Listening · " +
+              Math.ceil((deadline - performance.now()) / 1000) +
+              "s"
+            : "Standby · Say “Hey SlotPilot”";
+    if (label.textContent !== status) label.textContent = status;
   }
   function extend() {
     deadline = performance.now() + silence;
@@ -53,7 +110,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   function accept(text) {
     const now = performance.now();
     if (!awake()) {
-      const phrase = (now - prefixTime < 2500 ? prefix + " " : "") + text;
+      const phrase = candidate(text);
       const match = wake.exec(phrase);
       if (!match) {
         // Keep only a possible partial wake phrase across speech segments.
@@ -73,8 +130,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     extend();
     if (!text.trim()) return;
     phraseText = [phraseText, text.trim()].filter(Boolean).join(" ");
-    prompt.value = phraseText.slice(0, prompt.maxLength);
-    prompt.scrollTop = prompt.scrollHeight;
+    display(phraseText);
     if (phraseText.length > prompt.maxLength)
       return stop("Request too long. Review your draft.");
     schedule();
@@ -84,12 +140,22 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     if (phraseText && !interim) endTimer = setTimeout(finish, 1300);
   }
   async function finish() {
-    if (!turn || sending || !phraseText || interim || !awake()) return;
+    if (
+      !turn ||
+      turn.signal.aborted ||
+      sending ||
+      !phraseText ||
+      interim ||
+      !awake()
+    )
+      return;
     if (prompt.value !== phraseText) return stop();
     const current = turn;
     const message = phraseText;
     phraseText = "";
     sending = true;
+    activity(false);
+    prompt.placeholder = hint;
     clearTimeout(retry);
     const last = mic;
     mic = null;
@@ -104,7 +170,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       await new Promise((resolve) => setTimeout(resolve, 350));
     } catch {
       if (!current.signal.aborted)
-        return stop("Voice paused. Check the chat before retrying.");
+        toast("Voice reply interrupted. Check the chat before retrying.");
     }
     if (current.signal.aborted) return;
     sending = false;
@@ -124,40 +190,52 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       rec.continuous = true;
       rec.interimResults = true;
       let committed = 0;
+      rec.onstart = () => {
+        if (mic !== rec) return;
+        reconnecting = false;
+        paint();
+      };
       rec.onspeechstart = () => {
-        if (mic === rec && awake()) {
+        if (mic !== rec) return;
+        activity(true);
+        if (awake()) {
           clearTimeout(endTimer);
           extend();
-        }
+        } else paint();
       };
       rec.onspeechend = () => {
-        if (mic === rec) schedule();
+        if (mic !== rec) return;
+        activity(false);
+        schedule();
+        paint();
       };
-      rec.onresult = ({ results, resultIndex }) => {
+      rec.onresult = ({ results }) => {
         if (mic !== rec) return;
         failures = 0;
-        interim = false;
-        for (
-          let i = Math.max(resultIndex, committed);
-          i < results.length;
-          i++
-        ) {
-          const text = results[i][0].transcript.trim();
-          if (!results[i].isFinal) {
-            if (text && awake()) {
-              clearTimeout(endTimer);
-              interim = true;
-              extend();
-            }
-            break;
-          }
-          committed = i + 1;
+        reconnecting = false;
+        // Browsers revise the entire non-final suffix, sometimes across
+        // multiple results. Append each finalized segment exactly once.
+        if (!awake() && !previewWake && (interim || phraseText)) discard();
+        interim = previewWake = false;
+        while (committed < results.length && results[committed].isFinal) {
+          const text = results[committed++][0].transcript.trim();
           if (text) accept(text);
-          if (mic !== rec) break;
+          if (mic !== rec) return;
         }
+        const partial = [];
+        for (let i = committed; i < results.length; i++)
+          partial.push(results[i][0].transcript.trim());
+        preview(partial.join(" ").trim());
+        if (!interim) schedule();
       };
       rec.onerror = ({ error }) => {
         if (mic !== rec || error === "no-speech") return;
+        if (error === "network") {
+          reconnecting = true;
+          discard();
+          paint();
+          return;
+        }
         stop(
           error === "not-allowed" || error === "service-not-allowed"
             ? "Microphone blocked. Allow access to use hands-free mode."
@@ -167,14 +245,19 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       rec.onend = () => {
         if (mic !== rec) return;
         mic = null;
-        if (interim && phraseText)
-          return stop("Speech interrupted. Review the partial draft.");
-        interim = false;
-        schedule();
-        failures = performance.now() - started < 1000 ? failures + 1 : 0;
-        if (failures >= 3)
-          return stop("Browser listening stopped. Try again or use Gnani.");
-        retry = setTimeout(listen, 300);
+        activity(false);
+        if (interim) {
+          discard();
+          toast("Speech cut off. Please repeat your request.");
+        } else schedule();
+        failures =
+          performance.now() - started < 1000 || reconnecting ? failures + 1 : 0;
+        reconnecting = failures > 1;
+        paint();
+        retry = setTimeout(
+          listen,
+          failures > 1 ? Math.min(10000, 250 * 2 ** failures) : 300,
+        );
       };
       rec.start();
     } catch {
@@ -183,7 +266,28 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   }
   stopButton.onclick = () => stop();
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) stop();
+    if (!turn) return;
+    if (document.hidden) {
+      // Pause the mic and cancel unsubmitted speech until the tab returns.
+      turn.abort();
+      clearTimeout(retry);
+      clearInterval(ticker);
+      const last = mic;
+      mic = null;
+      last?.abort();
+      if (!sending) discard();
+      sending = false;
+      deadline = 0;
+      bar.classList.remove("awake");
+      label.textContent = "Mic paused";
+    } else if (turn.signal.aborted) {
+      if (prompt.value.trim()) return stop();
+      turn = new AbortController();
+      reconnecting = false;
+      paint();
+      ticker = setInterval(paint, 200);
+      listen();
+    }
   });
   window.addEventListener("pagehide", () => stop());
   return {
