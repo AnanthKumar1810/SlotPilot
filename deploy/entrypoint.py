@@ -62,7 +62,14 @@ def start(port, target):
     if port == 8000:
         keep.append("READER_DATABASE_URL")
     if port == 8002:
-        keep.extend(["AGENT_MODEL", "AGENT_MODEL_URL", "AGENT_MODEL_KEY"])
+        keep.extend(
+            [
+                "AGENT_MODEL",
+                "AGENT_MODEL_URL",
+                "AGENT_MODEL_KEY",
+                "AGENT_EXPLICIT_ROUTING",
+            ]
+        )
     env = {k: os.environ[k] for k in keep if k in os.environ}
     key = "AGENT_DATABASE_URL" if port == 8002 else "API_DATABASE_URL"
     env["DATABASE_URL"] = os.getenv(key) or os.environ["DATABASE_URL"]

@@ -36,6 +36,7 @@ services:
       AGENT_DATABASE_URL: postgresql://sp_agent:${AGENT_PASSWORD:?required}@db:5432/slotpilot
       API_TOKEN: ${API_TOKEN:?required}
       AGENT_MODEL: ${AGENT_MODEL:-}
+      AGENT_EXPLICIT_ROUTING: ${AGENT_EXPLICIT_ROUTING:-0}
       AGENT_MODEL_URL: ${AGENT_MODEL_URL:-}
       AGENT_MODEL_KEY: ${AGENT_MODEL_KEY:-}
     restart: unless-stopped

@@ -60,6 +60,7 @@ services:
       DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@db:5432/slotpilot
       SLOTPILOT_MCP_URL: http://mcp:8001/mcp
       AGENT_MODEL: ${AGENT_MODEL:-}
+      AGENT_EXPLICIT_ROUTING: ${AGENT_EXPLICIT_ROUTING:-0}
       AGENT_MODEL_URL: ${AGENT_MODEL_URL:-}
       AGENT_MODEL_KEY: ${AGENT_MODEL_KEY:-}
     command: ["python", "-m", "uvicorn", "slotpilot.agent:app", "--host", "0.0.0.0", "--port", "8002"]

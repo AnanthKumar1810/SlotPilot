@@ -6,6 +6,8 @@ from datetime import datetime
 
 import httpx
 
+from . import explicit
+
 _QUESTION = "Which appointment, time or participant should I use for this request?"
 _INSTRUCTIONS = """You plan a single scheduling step. Choose exactly one available function
 for the user's explicit request. If information is missing, ask for clarification.
@@ -149,12 +151,21 @@ async def plan(
             "tool_choice": "auto",
             "temperature": 0,
         }
+        bound = None
+        if not history and os.getenv("AGENT_EXPLICIT_ROUTING") == "1":
+            bound = explicit.bind(message, tools, now)
+            if bound:
+                payload = explicit.route_request(model, message, tools)
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         async with httpx.AsyncClient(
             timeout=30, trust_env=False, follow_redirects=False
         ) as client:
             response = await client.post(endpoint, json=payload, headers=headers)
             response.raise_for_status()
+            if bound:
+                if not explicit.agrees(response, bound):
+                    return {"clarify": _QUESTION}
+                return bound
             return _decision(response, tools, history)
     except (
         httpx.HTTPError,
