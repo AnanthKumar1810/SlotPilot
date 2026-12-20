@@ -500,6 +500,20 @@ function choices(options) {
     bar.append(b);
   }
 }
+function guestEditLabel(tool, args) {
+  if (!guestMode() || tool !== "reschedule_appointment") return null;
+  const original = events.find((e) => e.id === args.id);
+  if (!original) return null;
+  const added = guests(args).filter((n) => !guests(original).includes(n));
+  const moved = parse(original.starts_at) !== parse(args.starts_at);
+  const resized = parse(original.ends_at) !== parse(args.ends_at);
+  if (added.length)
+    return (
+      "Add " + added.join(", ") + (moved || resized ? " and update time" : "")
+    );
+  if (!moved && resized) return "Change duration";
+  return null;
+}
 function reply(r, message) {
   pending = null;
   offers = [];
@@ -523,13 +537,15 @@ function reply(r, message) {
       approval: r.proposal,
     };
     const args = { ...r.target, ...r.proposal.arguments };
-    const label = {
-      book_appointment: "Book meeting",
-      reschedule_appointment: "Reschedule meeting",
-      cancel_appointment: "Cancel meeting",
-      add_member: "Add guest",
-      remove_member: "Remove guest",
-    }[r.proposal.tool];
+    const label =
+      guestEditLabel(r.proposal.tool, args) ||
+      {
+        book_appointment: "Book meeting",
+        reschedule_appointment: "Reschedule meeting",
+        cancel_appointment: "Cancel meeting",
+        add_member: "Add guest",
+        remove_member: "Remove guest",
+      }[r.proposal.tool];
     const box = append(
       "actionbox",
       `<small>Approval required · ${esc(label)}</small><strong>${esc(args.title)}</strong>${esc(pretty(args))}<div>${esc(guests(args).join(", "))}</div>${args.member_id ? "<div>Guest · " + esc(names[args.member_id] || args.member_id) + "</div>" : ""}<div class="removable"><small>${$("wake-bar").hidden ? "Type" : "Say"} “approve” or “reject”</small><div class="actions"><button class="primary">Approve</button><button class="outline">Reject</button></div></div>`,
@@ -631,6 +647,7 @@ async function converse(message, cycle, recovered) {
   const when = (e) => spokenWhen(e, te);
   if (pending) {
     const a = { ...r.target, ...r.proposal.arguments };
+    const edit = guestEditLabel(pending.approval.tool, a);
     const action = {
       book_appointment: "Book",
       cancel_appointment: "Cancel",
@@ -675,6 +692,8 @@ async function converse(message, cycle, recovered) {
     )
       return "Please review the full proposal on screen before approving.";
     cycle.proposal = pending;
+    if (edit && !te)
+      return edit + ". " + a.title + ", " + when(a) + ". Shall I proceed?";
     return description + (te ? " కొనసాగించనా?" : " Shall I proceed?");
   }
   if (slots.length) {

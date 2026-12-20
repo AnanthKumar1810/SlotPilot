@@ -101,6 +101,46 @@ class SavedWorkspace(unittest.TestCase):
         self.assertTrue(context["related"])
         self.assertEqual(context["frequent_lengths"], [(45, 1)])
 
+    def test_restore_guest_and_duration_edits(self):
+        self.save()
+        tomorrow = (datetime.now(guest.IST) + timedelta(days=1)).date().isoformat()
+        with patch.object(
+            guest,
+            "plan",
+            return_value={
+                "action": "book",
+                "guests": ["Rahul"],
+                "date": tomorrow,
+                "time": "15:00",
+                "minutes": 40,
+            },
+        ):
+            self.chat("Meet Rahul tomorrow at three")
+
+        def approve_after_restart():
+            guest.sessions.clear()
+            pending = self.open()["pending"]
+            response = self.client.post(
+                "/review/guest/chat", headers=self.auth, json=pending
+            )
+            self.assertEqual(response.status_code, 200)
+            return response.json()["result"]
+
+        original = approve_after_restart()
+        self.chat("Change that to one hour")
+        moved = approve_after_restart()
+        guest.sessions.clear()
+        self.open()
+        self.chat("Also include the pria.")
+        updated = approve_after_restart()
+        self.assertEqual(updated["id"], original["id"])
+        self.assertEqual(updated["starts_at"], original["starts_at"])
+        self.assertEqual(updated["ends_at"], moved["ends_at"])
+        self.assertEqual(updated["member_ids"], ["Rahul", "Priya"])
+        self.assertEqual(
+            [e for e in self.open()["events"] if e["id"] == original["id"]], [updated]
+        )
+
     def test_previous_day_clear_and_isolation(self):
         self.save()
         self.open()

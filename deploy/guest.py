@@ -418,11 +418,12 @@ def apply(g, body):
     g.pending = None
     args = p["arguments"]
     uid = args.get("id") or str(uuid4())
+    previous = next((e for e in g.events if e["id"] == uid), None)
     g.events = [e for e in g.events if e["id"] != uid]
     row = dict(args, id=uid)
     verb = {
         "book_appointment": "Booked",
-        "reschedule_appointment": "Moved",
+        "reschedule_appointment": "Updated",
         "cancel_appointment": "Cancelled",
     }[p["tool"]]
     if verb != "Cancelled":
@@ -439,9 +440,18 @@ def apply(g, body):
         *g.recent,
         f"{verb} {row['title']} from {row['starts_at']} until {row['ends_at']}",
     ][-6:]
+    message = f"{verb} {row['title']} on your private guest calendar."
+    if previous and verb == "Updated":
+        added = [
+            n
+            for n in row.get("member_ids", [])
+            if n not in previous.get("member_ids", [])
+        ]
+        if added:
+            message = f"Added {', '.join(added)} to {previous['title']}. The guest calendar is updated."
     return outcome(
         "completed",
-        f"{verb} {row['title']} on your private guest calendar.",
+        message,
         p["tool"],
         result=row,
     )
@@ -468,9 +478,20 @@ DISCARD = re.compile(
 )
 
 
-def duration_edit(message):
+def duration_edit(message, last=None):
     """Return minutes only for a complete, unambiguous duration correction."""
     words = " ".join(re.sub(r"[,.!?-]", " ", message.casefold()).split())
+    correction = re.fullmatch(
+        r"(?:schedule|book) (?:a |the )?meeting with (\w+) (?:wait|instead) (?:to|for) (.+)",
+        words,
+    )
+    if (
+        correction
+        and last
+        and correction[1] in {n.casefold() for n in last.get("member_ids", [])}
+        and (length := duration_minutes(correction[2]))
+    ):
+        return length, correction[1], None
     match = re.fullmatch(
         r"(?:(?:ok|okay|now|actually|please|no|so|can you|could you) )*"
         r"(?:change|make|set|update|extend|shorten|adjust) "
@@ -518,44 +539,187 @@ def duration_minutes(amount):
 
 
 def include_guest(g, message):
-    """A direct guest addition edits the current meeting, never creates a second one."""
+    """Ground a spoken addition in the active proposal or last approved ID."""
+    words = " ".join(re.sub(r"[,.!?]", " ", message).split())
     match = re.fullmatch(
-        r"(?:(?:okay|ok|now|please|and) )*(?:with (.+?) (?:up )?with (\w+) )?(?:include|add) (\w+)(?: to (?:it|that|the meeting))?",
-        " ".join(re.sub(r"[,.!?]", " ", message).split()),
+        r"(?:(?:okay|ok|now|please|and|also|can you|could you|hours) )*"
+        r"(?:with (.+?) (?:up )?with (\w+) )?"
+        r"(?:include|add|invite) (?:the )?([\w\u0c00-\u0c7f'-]+)"
+        r"(?: (?:to|in|for) (?:it|that|(?:(?:this|that|the|my) )?meeting(?: with (\w+))?))?"
+        r"(?: (?:too|also|again|please))?",
+        words,
         re.IGNORECASE,
     )
-    if not match or not g.last or g.draft.get("action") in ("book", "find"):
-        return None
-    length, repeated, attendee = match.groups()
-    if repeated and repeated.casefold() != attendee.casefold():
-        return None
-    row = next(
-        (e for e in g.events if e["id"] == g.draft.get("target_id", g.last["id"])), None
-    )
-    if not row or len(attendee) > 48:
-        return None
-    minutes = (
-        duration_minutes(length.lower())
-        if length
-        else g.draft.get(
-            "minutes",
-            int(
-                (
-                    datetime.fromisoformat(row["ends_at"])
-                    - datetime.fromisoformat(row["starts_at"])
-                ).total_seconds()
-                / 60
-            ),
+    if match:
+        length, repeated, attendee, named = match.groups()
+    else:
+        mixed = re.fullmatch(
+            r"([\w\u0c00-\u0c7f]+)(?: ni| nu| ని| ను)?(?: kooda| kuda| కూడా)? "
+            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|చేర్చు|చేర్చండి)",
+            words,
+            re.IGNORECASE,
         )
+        if not mixed:
+            return None
+        attendee = mixed[1]
+        length = repeated = named = None
+    if repeated and repeated.casefold() != attendee.casefold():
+        return ask("Which guest should I add?")
+    if attendee.casefold() in {"prayer", "prayers", "player"}:
+        return ask(
+            "Did you mean Priya? Say “Include Priya” or repeat the guest’s name."
+        )
+    if (
+        len(attendee) > 48
+        or attendee.casefold()
+        in {
+            "a",
+            "an",
+            "the",
+            "him",
+            "her",
+            "them",
+            "me",
+            "guest",
+            "someone",
+            "anyone",
+            "everyone",
+            "everybody",
+            "all",
+            "people",
+            "somebody",
+            "nobody",
+            "tomorrow",
+            "today",
+            "yesterday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "morning",
+            "afternoon",
+            "evening",
+            "later",
+            "now",
+            "myself",
+            "more",
+            "too",
+            "repu",
+            "రేపు",
+            "also",
+            "another",
+            "it",
+            "that",
+            "this",
+            "meeting",
+            "time",
+            "hour",
+            "minutes",
+        }
+        or not any(c.isalpha() for c in attendee)
+    ):
+        return ask("What is the name of the guest to add?")
+    existing = {n.casefold(): n for e in g.events for n in e.get("member_ids", [])}
+    aliases = {
+        "pria": "Priya",
+        "ప్రియ": "Priya",
+        "ప్రియను": "Priya",
+        "ప్రియని": "Priya",
+        "రాహుల్": "Rahul",
+    }
+    person = existing.get(attendee.casefold()) or aliases.get(
+        attendee.casefold(), attendee.title()
     )
-    if not minutes:
-        return None
-    members = g.draft.get("edited_members", row.get("member_ids", []))
-    if attendee.casefold() not in {n.casefold() for n in members}:
-        members = [*members, attendee.title()]
+    draft = g.draft
+    booking = draft.get("action") in ("book", "find")
+    uid = (
+        draft.get("target_id")
+        if draft.get("action") == "move"
+        else (g.last or {}).get("id")
+    )
+    row = next((e for e in g.events if e["id"] == uid), None)
+    if named and not booking:
+        matches = sorted(
+            (
+                e
+                for e in g.events
+                if e["starts_at"] > datetime.now(IST).isoformat()
+                and named.casefold() in {n.casefold() for n in e.get("member_ids", [])}
+            ),
+            key=lambda e: e["starts_at"],
+        )
+        if not matches:
+            return ask(
+                f"I couldn't find an upcoming meeting with {named}. Check the name."
+            )
+        if len(matches) > 1:
+            g.draft = {"invite_choice": person}
+            g.slots = []
+            g.edit_options = [e["id"] for e in matches[:3]]
+            g.edit_minutes = 0
+            return ask(
+                f"Which meeting should I add {person} to? "
+                + "; ".join(
+                    f"{i}. {e['title']} at {spoken_time(e['starts_at'])}"
+                    for i, e in enumerate(matches[:3], 1)
+                )
+                + ". Say first, second or third."
+            )
+        row = matches[0]
+        if row["id"] != uid:
+            g.draft, g.slots = {}, []
+            draft = g.draft
+            uid = row["id"]
+    if booking:
+        members = draft.get("guests", [])
+        if named and named.casefold() not in {n.casefold() for n in members}:
+            return ask(
+                "Which meeting should I update? Please finish or reject the current draft first."
+            )
+    elif row:
+        members = (
+            draft["edited_members"]
+            if draft.get("edit_for") == uid
+            else row.get("member_ids", [])
+        )
+    else:
+        return ask(
+            "Which meeting should I add the guest to? Give its title or start time."
+        )
+    known = {n.casefold() for n in members}
+    if person.casefold() not in known:
+        members = [*members, person]
+    elif not draft and not length:
+        return outcome(
+            "completed", f"{person} is already on {row['title']}. Nothing changed."
+        )
     if len(members) > 8:
         return ask("A guest meeting supports up to eight attendees.")
-    return revise_duration(g, minutes, members=members)
+    minutes = duration_minutes(length.lower()) if length else draft.get("minutes")
+    if length and not minutes:
+        return ask("How long should the meeting be?")
+    if booking:
+        fields = {"action": draft["action"], "guests": members}
+        if minutes:
+            fields["minutes"] = minutes
+        return decide(g, fields)
+    if not minutes:
+        minutes = int(
+            (
+                datetime.fromisoformat(row["ends_at"])
+                - datetime.fromisoformat(row["starts_at"])
+            ).total_seconds()
+            / 60
+        )
+    return revise_duration(
+        g,
+        minutes,
+        selected=None if draft.get("action") == "move" else uid,
+        members=members,
+    )
 
 
 def revise_duration(g, minutes, name=None, day=None, *, selected=None, members=None):
@@ -581,6 +745,8 @@ def revise_duration(g, minutes, name=None, day=None, *, selected=None, members=N
             n.casefold() for n in draft.get("guests", base.get("member_ids", []))
         }:
             if members is not None:
+                if not base or draft["action"] != "move":
+                    return ask("Which meeting should I update?")
                 draft["edited_members"] = members
                 draft["edit_for"] = draft["target_id"]
             return decide(g, {"action": draft["action"], "minutes": minutes})
@@ -707,8 +873,17 @@ def resolve(g, data, d, action, message):
 def decide(g, d, message="", *, last_id=None):
     action = d.get("action") or g.draft.get("action")
     now = datetime.now(IST)
+    if (
+        action == "move"
+        and re.search(r"\b(?:add|include|invite)\b", message, re.IGNORECASE)
+        and not last_id
+    ):
+        # Never present a time-only edit if a compound request included an unverified invite.
+        return ask(
+            "Please give the guest change separately, for example “Include Priya”."
+        )
     if action == "list":
-        g.draft, g.slots, g.last = {}, [], None
+        g.draft, g.slots = {}, []
         rows = sorted(g.events, key=lambda x: x["starts_at"])
         date = d.get("date")
         if isinstance(date, str):
@@ -753,6 +928,21 @@ def decide(g, d, message="", *, last_id=None):
         )
         d.setdefault("date", d["target_date"])
     data = g.draft.copy()
+    # Never copy another proposal's attendees, time or meeting ID across intents.
+    if last_id is None and (
+        (action in ("book", "find") and data.get("action") == "move")
+        or (
+            action in ("book", "find")
+            and re.match(
+                r"^(?:please )?(?:book|schedule|create) (?:another|a new) ",
+                message,
+                re.IGNORECASE,
+            )
+        )
+        or (action in ("move", "cancel") and data.get("action") in ("book", "find"))
+    ):
+        data = {}
+        g.draft, g.slots = {}, []
     if last_id is not None:
         data["target_id"] = last_id
     for k in ("title", "date", "time", "window", "target"):
@@ -821,7 +1011,14 @@ def decide(g, d, message="", *, last_id=None):
             if target is None:
                 return ask(question)
         if action == "cancel":
+            g.draft, g.slots = {}, []
             return propose(g, "cancel_appointment", target.copy())
+        if data.get("target_id") and data["target_id"] != target["id"]:
+            data = {
+                k: v
+                for k, v in data.items()
+                if k in d and k in ("date", "time", "minutes", "window")
+            }
         data["target"] = target["title"]
         data["target_id"] = target["id"]
         data.setdefault(
@@ -890,6 +1087,15 @@ def decide(g, d, message="", *, last_id=None):
     requested = span(start, data["minutes"])
     conflict = not free(requested)
     if exact and not conflict and action != "find":
+        if (
+            target
+            and all(target[k] == v for k, v in requested.items())
+            and base == target
+        ):
+            g.draft = {}
+            return ask(
+                "That meeting already has this time and guest list. What would you like to change?"
+            )
         return propose(
             g,
             "reschedule_appointment" if target else "book_appointment",
@@ -939,6 +1145,7 @@ def telugu_reply(result):
             return f"{data['title']} రద్దు చేశాను."
         return f"{data['title']} వివరాలు క్యాలెండర్‌లో సేవ్ చేశాను."
     for prefix, translation in (
+        ("Did you mean Priya", "ప్రియను చేర్చాలా? ‘ప్రియను చేర్చు’ అని చెప్పండి లేదా పేరు మళ్లీ చెప్పండి."),
         ("Discarded", "ప్రతిపాదనను తీసేశాను. క్యాలెండర్ మారలేదు."),
         ("How long", "సమావేశం ఎన్ని నిమిషాలు ఉండాలి?"),
         ("When should", "ఏ రోజు, ఎన్ని గంటలకు, ఎంత సేపు సమావేశం పెట్టాలి?"),
@@ -1042,6 +1249,9 @@ async def chat(request):
             vars(g).update(vars(candidate))
         else:
             had_pending = g.pending is not None
+            was_cancel = (
+                had_pending and g.pending["approval"]["tool"] == "cancel_appointment"
+            )
             g.pending = None
             choice = re.fullmatch(
                 r"(?:(?:i )?(?:choose|pick|select|take) )?(?:the )?(?:option )?(first|second|third|one|two|three|[123])(?: one| option)?[.!]?",
@@ -1073,6 +1283,27 @@ async def chat(request):
                 g.draft = {}
                 g.slots = []
                 result = outcome("completed", "Discarded. Nothing changed.")
+            elif was_cancel:
+                g.draft, g.slots, g.last, g.active = {}, [], None, ""
+                result = ask(
+                    "I discarded the cancellation. Which meeting should I update, and how?"
+                )
+            elif (
+                options
+                and not choice
+                and (
+                    g.draft.get("invite_choice")
+                    or re.search(
+                        r"\b(?:include|add|invite|change|make|extend)\b|చేర్చ",
+                        message,
+                        re.IGNORECASE,
+                    )
+                )
+            ):
+                g.edit_options = options
+                result = ask(
+                    "Please choose the meeting first. Say an option number, or say 'no' to start over."
+                )
             elif g.owner and (move := memory.past_move(g, message, datetime.now(IST))):
                 if isinstance(move, str):
                     result = ask(move)
@@ -1080,7 +1311,9 @@ async def chat(request):
                     uid, members, fields = move
                     g.draft = {"edited_members": members, "edit_for": uid}
                     result = decide(g, fields, last_id=uid)
-            elif (edit := duration_edit(message)) is not None:
+            elif (
+                edit := duration_edit(message, g.last if not g.draft else None)
+            ) is not None:
                 result = revise_duration(g, *edit)
             elif (addition := include_guest(g, message)) is not None:
                 result = addition
@@ -1088,6 +1321,21 @@ async def chat(request):
                 if index >= len(options):
                     g.edit_options = options
                     result = ask("Choose one of the listed meetings.")
+                elif person := g.draft.get("invite_choice"):
+                    uid = options[index]
+                    g.draft = {"action": "move", "target_id": uid}
+                    row = next((e for e in g.events if e["id"] == uid), None)
+                    if row:
+                        start = datetime.fromisoformat(row["starts_at"]).astimezone(IST)
+                        g.draft.update(
+                            date=start.date().isoformat(), time=start.strftime("%H:%M")
+                        )
+                        result = include_guest(g, "Include " + person)
+                    else:
+                        g.draft = {}
+                        result = ask(
+                            "That meeting is no longer available. Which meeting should I update?"
+                        )
                 else:
                     result = revise_duration(g, g.edit_minutes, selected=options[index])
             elif choice and g.slots:

@@ -46,6 +46,7 @@ class Regressions(unittest.TestCase):
         if self.sid:
             body["session_id"] = self.sid
         r = self.client.post("/review/guest/chat", headers=self.h, json=body)
+        self.assertEqual(r.status_code, 200, r.text)
         data = r.json()
         self.sid = data.get("session_id", self.sid)
         self.last = (body, data)
@@ -265,6 +266,148 @@ class Regressions(unittest.TestCase):
         again = self.say("Okay, now change the duration to one hour.")
         self.assertIn("already 60", again["message"])
         self.assertNotIn("proposal", again)
+
+    def test_spoken_rahul_chain(self):
+        original = self.rahul(minutes=40)
+        change = self.say(
+            "Schedule a meeting with Rahul. Wait to one hour.",
+            {"action": "book", "guests": ["Rahul"], "minutes": 60},
+        )
+        self.assertEqual(change["proposal"]["arguments"]["id"], original["id"])
+        moved = self.approve()["result"]
+        self.assertIn("T16:00", moved["ends_at"])
+        self.say("List my meetings", {"action": "list"})
+        unclear = self.say(
+            "Hours include the prayer to this meeting.", {"action": "clarify"}
+        )
+        self.assertIn("Priya", unclear["message"])
+        self.assertNotIn("proposal", unclear)
+        change = self.say(
+            "Also include the pria.",
+            {"action": "move", "target": moved["title"], "guests": ["Rahul", "Pria"]},
+        )
+        args = change["proposal"]["arguments"]
+        self.assertEqual(args["member_ids"], ["Rahul", "Priya"])
+        for field in ("id", "starts_at", "ends_at"):
+            self.assertEqual(args[field], moved[field])
+        self.assertIn(moved, self.rows())
+        self.say("Reject proposal")
+        self.assertIn(moved, self.rows())
+        self.say("Include Priya in this meeting")
+        saved = self.approve()["result"]
+        self.assertEqual([r for r in self.rows() if r["id"] == original["id"]], [saved])
+        self.assertEqual(saved["member_ids"], ["Rahul", "Priya"])
+        self.assertNotIn("proposal", self.say("Add Priya again"))
+        self.assertNotIn("proposal", self.say("Change that to one hour"))
+        self.assertIn(saved, self.rows())
+
+    def test_guests_pending_and_revisions(self):
+        self.say(
+            "Book a meeting with Rahul",
+            {
+                "action": "book",
+                "guests": ["Rahul"],
+                "date": day(1),
+                "time": "15:00",
+                "minutes": 40,
+            },
+        )
+        revised = self.say("Also invite Priya")
+        self.assertEqual(
+            revised["proposal"]["arguments"]["member_ids"], ["Rahul", "Priya"]
+        )
+        row = self.approve()["result"]
+        self.say("Change that to one hour")
+        updated = self.say("Please add Asha too")
+        args = updated["proposal"]["arguments"]
+        self.assertEqual(args["id"], row["id"])
+        self.assertEqual(args["member_ids"], ["Rahul", "Priya", "Asha"])
+        self.assertIn("T16:00", args["ends_at"])
+        self.assertIn(row, self.rows())
+
+    def test_mixed_guest_followup(self):
+        row = self.rahul()
+        for text in (
+            "Priya ni kuda add cheyyi",
+            "ప్రియను కూడా చేర్చు",
+            "Add Priya to that meeting",
+        ):
+            args = self.say(text)["proposal"]["arguments"]
+            self.assertEqual(args["member_ids"], ["Rahul", "Priya"])
+            self.assertEqual(args["id"], row["id"])
+            self.say("Reject proposal")
+
+    def test_no_op_and_unrelated_change(self):
+        row = self.rahul()
+        for unclear in ("Include everyone", "Add tomorrow"):
+            self.assertEqual(self.say(unclear)["status"], "clarify")
+        res = self.say(
+            "Change the invite",
+            {
+                "action": "move",
+                "target": row["title"],
+                "date": day(1),
+                "time": "15:00",
+                "minutes": 14,
+            },
+        )
+        self.assertNotIn("proposal", res)
+        self.assertNotIn("proposal", self.say("Add Priya to the meeting with Sanjay"))
+        self.assertIn(row, self.rows())
+
+    def test_stale_proposal_and_member_isolation(self):
+        row = self.rahul(minutes=40)
+        old = self.say("Make it one hour")
+        stale = dict(self.last[0], session_id=self.sid, approval=old["proposal"])
+        revised = self.say("Also include the pria")
+        self.assertEqual(
+            self.client.post(
+                "/review/guest/chat", headers=self.h, json=stale
+            ).status_code,
+            409,
+        )
+        self.assertIn(row, self.rows())
+        self.assertEqual(self.approve()["result"], revised["proposal"]["arguments"])
+        self.assertIn("detail", self.approve())
+        self.say("Add Asha")
+        fresh = self.say(
+            "Book another meeting with Ravi", {"action": "book", "guests": ["Ravi"]}
+        )
+        self.assertEqual(fresh["status"], "clarify")
+        self.assertNotIn("proposal", fresh)
+        self.assertEqual(self.say("Add Priya")["status"], "clarify")
+        new = self.say(
+            "Tomorrow at six",
+            {"action": "book", "date": day(1), "time": "18:00", "minutes": 30},
+        )
+        self.assertEqual(new["proposal"]["arguments"]["member_ids"], ["Ravi", "Priya"])
+        self.assertNotIn("id", new["proposal"]["arguments"])
+
+    def test_ambiguous_named_add_and_wrong_name(self):
+        self.rahul()
+        self.rahul("17:30")
+        change = self.say("Add Priya to the meeting with Rahul")
+        self.assertEqual(change["status"], "clarify")
+        self.assertNotIn("proposal", change)
+        selected = self.say("second")
+        self.assertEqual(
+            selected["proposal"]["arguments"]["member_ids"], ["Rahul", "Priya"]
+        )
+        self.assertEqual(selected["proposal"]["tool"], "reschedule_appointment")
+
+    def test_pending_cancel_and_ambiguous_duration(self):
+        self.rahul()
+        self.say("Cancel Client call", {"action": "cancel", "target": "Client call"})
+        self.assertEqual(self.say("Include Priya")["status"], "clarify")
+        self.rahul("17:30")
+        self.assertEqual(
+            self.say("Change the meeting with Rahul tomorrow to one hour")["status"],
+            "clarify",
+        )
+        self.assertEqual(self.say("Include Priya")["status"], "clarify")
+        selected = self.say("second")
+        self.assertIn("T17:30", selected["proposal"]["arguments"]["starts_at"])
+        self.assertEqual(selected["proposal"]["arguments"]["member_ids"], ["Rahul"])
 
     def test_add_to_recent_meeting(self):
         original = self.rahul()
