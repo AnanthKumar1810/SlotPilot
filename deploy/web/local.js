@@ -1,4 +1,3 @@
-import { decision } from "./decision.js";
 import { pcmWav, speechIssue } from "./voice.js";
 
 // Both decoders hear the same PCM. Bias only wake and supported meeting
@@ -193,6 +192,14 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         last = "",
         results = [],
         backlog = []; // audio heard while the previous segment is being transcribed
+      // Both decoders can revise earlier words while the user is speaking.
+      // Keep a verified wake for the whole clip, never a partial command.
+      let firstWake = "",
+        firstWakeAt = 0,
+        detected = false;
+      let levels = [],
+        lastChange = 0,
+        previous = "";
       const tailFrames = 25; // 800 ms of quiet ends the segment.
       const maxFrames = 875;
       const emit = (text, final) => {
@@ -208,8 +215,10 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         const local = selectSpeech(free, guided.trim(), uncertain);
         let text = local;
         const match = wake.exec(local);
+        const activated = detected || !!match;
+        if (activated && !awake()) this.onwake?.();
         try {
-          if (token && (awake() || match)) {
+          if (token && (awake() || activated)) {
             status("Gnani · Transcribing…");
             const samples = new Float32Array(blocks.length * 512);
             blocks.forEach((b, i) => samples.set(b, i * 512));
@@ -248,8 +257,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             text = result.text.trim();
             // Only strip acoustic variants after local wake verification.
             // Preserve the provider's command, including negations and names.
-            if (match) {
-              const tail = local.slice(match.index + match[0].length).trim();
+            if (activated) {
               const cleaned = text
                 .replace(wake, " ")
                 .trim()
@@ -257,17 +265,16 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
                   /^(?:(?:hey|he['’]?s|hay|hi|a)[, .-]+)?(?:s?lot|slow|slop|slight|slut|slough)[ -]*pilot\b[, .!?-]*/iu,
                   "",
                 );
-              text =
-                (tail || decision(cleaned)) && cleaned
-                  ? "hey slot pilot " + cleaned
-                  : "hey slot pilot";
+              // Gnani may hear the entire command even if the local model
+              // only recognized the wake phrase. Never lose that suffix.
+              text = cleaned ? "hey slot pilot " + cleaned : "hey slot pilot";
             }
           }
           if (signal.aborted) return;
           status("");
           emit(text, true);
           this.onspeechend();
-          if (!awake() && !match)
+          if (!awake() && !activated)
             status("Wake phrase missed · Tap to wake", 2200);
         } catch (e) {
           if (signal.aborted) return;
@@ -288,6 +295,10 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           // Continue through the normal decoder reset and queued audio replay.
         }
         if (signal.aborted) return;
+        firstWake = previous = "";
+        firstWakeAt = lastChange = 0;
+        detected = false;
+        levels = [];
         blocks = [];
         active = false;
         quiet = 0;
@@ -309,6 +320,27 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         const biased = (this.guided = new model.KaldiRecognizer(true));
         const update = () => {
           const text = selectSpeech(last, guidedPartial, uncertain);
+          if (text && text !== previous) {
+            lastChange = blocks.length;
+            previous = text;
+          }
+          if (!awake() && !detected) {
+            const hit = wake.exec(text);
+            if (!hit) {
+              firstWake = "";
+              return;
+            }
+            if (!firstWake) {
+              firstWake = text;
+              firstWakeAt = blocks.length;
+              return;
+            }
+            // Do not open the microphone to the provider for a single
+            // speculative hypothesis repeated by both decoders.
+            if (text === firstWake || blocks.length - firstWakeAt < 4) return;
+            detected = true;
+            this.onwake?.();
+          }
           if (text) emit(text, false);
         };
         for (const r of [raw, biased]) {
@@ -382,7 +414,19 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         blocks.push(frame);
         this.guided.acceptWaveformFloat(frame);
         this.decoder.acceptWaveformFloat(frame);
-        quiet = voiced ? 0 : quiet + 1;
+        // A fan or an open mic can keep every frame above the original
+        // threshold. Learn a steady floor only after speech stops changing.
+        levels.push(rms);
+        if (levels.length > 40) levels.shift();
+        const steady =
+          levels.length === 40 &&
+          blocks.length - lastChange >= 40 &&
+          Math.max(...levels) < Math.min(...levels) * 1.7;
+        if (steady) noise = Math.max(noise, Math.min(...levels));
+        // Bound a missed wake in changing background noise. Once awake,
+        // preserve the full command window, including long dictation.
+        const recheck = !awake() && !detected && blocks.length >= 188;
+        quiet = steady || recheck ? tailFrames : voiced ? 0 : quiet + 1;
         if (quiet === tailFrames || blocks.length === maxFrames) {
           this.guided.retrieveFinalResult();
           this.decoder.retrieveFinalResult();

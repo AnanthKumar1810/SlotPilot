@@ -220,7 +220,7 @@ export function handsFree({
       : hearing
         ? active
           ? "Listening · Hearing you…"
-          : "Checking wake phrase…"
+          : "Checking wake phrase · Tap to wake"
         : phraseText
           ? "Listening · Finishing…"
           : active
@@ -230,7 +230,7 @@ export function handsFree({
               Math.ceil((deadline - performance.now()) / 1000) +
               "s"
             : "Standby · Say “Hey SlotPilot”";
-    const shown = status + (access && device ? " · Gnani" : "");
+    const shown = status + (active && access && device ? " · Gnani" : "");
     if (label.textContent !== shown) label.textContent = shown;
   }
   function extend() {
@@ -403,6 +403,12 @@ export function handsFree({
         if (mic !== rec) return;
         reconnecting = false;
         paint();
+      };
+      rec.onwake = () => {
+        if (mic !== rec || awake() || !turn || sending) return;
+        prefix = "";
+        cycle = { proposal: currentProposal() };
+        extend();
       };
       rec.onspeechstart = () => {
         if (mic !== rec) return;
