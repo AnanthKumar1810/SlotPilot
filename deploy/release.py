@@ -94,7 +94,10 @@ async def check_voice(client):
 
 
 async def run(app, mode, owner, other):
-    if mode not in {"booking", "voice", "both", "speech"} or not owner:
+    if (
+        mode not in {"booking", "voice", "both", "speech", "bilingual", "telugu"}
+        or not owner
+    ):
         return
     if (
         os.getenv("RENDER_EXTERNAL_HOSTNAME") != HOST
@@ -133,6 +136,11 @@ async def run(app, mode, owner, other):
             if mode in {"voice", "both"}:
                 stage = "Gnani"
                 await check_voice(organizer)
+            if mode in {"bilingual", "telugu"}:
+                from . import audio_check
+
+                stage = "AudioCheck"
+                await audio_check.run(organizer, mode)
             if mode == "speech":
                 stage = "Timbre"
                 response = await organizer.post(
