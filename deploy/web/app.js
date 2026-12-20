@@ -560,7 +560,7 @@ function reply(r, message) {
   } else renderCalendar();
 }
 
-async function converse(message, cycle) {
+async function converse(message, cycle, recovered) {
   if (busy) throw Error();
   const words = message
     .toLowerCase()
@@ -574,6 +574,9 @@ async function converse(message, cycle) {
     );
   const reject = /^(no|reject|reject proposal|reject change)$/.test(words);
   prompt.value = "";
+  if (recovered && (approve || vague || reject || words === "cancel it")) {
+    return "I need a clear confirmation. Please repeat your decision.";
+  }
   if (approve && (!pending || cycle.proposal !== pending)) {
     return "Please ask for a fresh proposal before approving.";
   }

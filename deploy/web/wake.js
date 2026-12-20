@@ -1,11 +1,18 @@
 import { speaker } from "./playback.js";
-// Never forward interim recognition results or pre-wake conversation.
+// Keep pre-wake conversation out of the chat. Recovered text cannot approve changes.
 const wake =
   /(?:^|[\s,.!?])(?:hey|హే)[\s,.-]*(?:slot[\s-]*pilot\b|స్లాట్\s*పైలట్)[\s,.:!?-]*/iu;
 const silence = 20000;
 
 export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   let mic, deadline, retry, ticker, lang, prefix, prefixTime, failures;
+  let playback,
+    echoUntil = 0,
+    spoken = "",
+    stableTimer,
+    lastPartial = "",
+    finalizing = false,
+    fallback = false;
   let cycle,
     turn,
     output,
@@ -26,8 +33,16 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     prompt.value = text.slice(0, prompt.maxLength);
     prompt.scrollTop = prompt.scrollHeight;
   }
+  function clearPartial() {
+    clearTimeout(stableTimer);
+    lastPartial = "";
+    finalizing = false;
+  }
   function discard() {
+    clearPartial();
+    fallback = false;
     clearTimeout(endTimer);
+    endTimer = 0;
     prefix = phraseText = "";
     interim = previewWake = false;
     activity(false);
@@ -36,27 +51,78 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   function candidate(text) {
     return (performance.now() - prefixTime < 2500 ? prefix + " " : "") + text;
   }
-  // Preview is replaceable. It never arms a command or commits a wake phrase.
+  // Some engines leave a stable interim result without ever finalizing it.
+  // Ask for a final result first, then retire that recognizer before recovery.
+  function recover() {
+    if (!turn || turn.signal.aborted || !interim || !lastPartial || sending)
+      return;
+    const text = lastPartial;
+    const old = mic;
+    mic = null;
+    old?.abort();
+    clearPartial();
+    clearTimeout(retry);
+    interim = previewWake = false;
+    activity(false);
+    fallback = true;
+    accept(text);
+    if (!turn) return;
+    if (phraseText) {
+      clearTimeout(endTimer);
+      endTimer = 0;
+      finish();
+    } else {
+      fallback = false;
+      listen();
+    }
+  }
+  function settle(delay = 2600) {
+    clearTimeout(stableTimer);
+    stableTimer = setTimeout(() => {
+      if (!interim || !lastPartial) return;
+      if (mic?.stop) {
+        stableTimer = setTimeout(recover, 650);
+        try {
+          finalizing = true;
+          mic.stop();
+        } catch {
+          recover();
+        }
+      } else recover();
+    }, delay);
+  }
+  // The latest revision replaces the entire unfinished suffix.
   function preview(text) {
     const phrase = awake() ? text : candidate(text);
     const match = wake.exec(phrase);
     previewWake = !awake() && !!match;
     interim = !!text && (awake() || previewWake);
     if (interim) {
+      if (lastPartial !== text) {
+        lastPartial = text;
+        settle();
+      }
       if (previewWake) previewUntil = performance.now() + silence;
       clearTimeout(endTimer);
+      endTimer = 0;
       if (awake()) extend();
       const tail = previewWake
         ? phrase.slice(match.index + match[0].length)
         : text.replace(wake, " ");
       display([phraseText, tail.trim()].filter(Boolean).join(" "));
     } else {
+      clearPartial();
       display(phraseText);
     }
     activity(!!text);
     paint();
   }
   function stop(message) {
+    clearPartial();
+    fallback = false;
+    playback?.abort();
+    playback = null;
+    echoUntil = 0;
     activity(false);
     previewWake = reconnecting = false;
     prompt.placeholder = hint;
@@ -66,6 +132,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     output = null;
     sending = false;
     clearTimeout(endTimer);
+    endTimer = 0;
     phraseText = "";
     interim = false;
     const last = mic;
@@ -80,9 +147,10 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     return performance.now() < deadline;
   }
   function paint() {
-    if (sending) return;
+    if (sending || playback) return;
     if (previewWake && performance.now() >= previewUntil) discard();
-    if (!awake() && !previewWake && (phraseText || interim)) discard();
+    if (!awake() && !previewWake && (phraseText || interim) && !endTimer)
+      discard();
     const active = awake() || previewWake;
     bar.classList.toggle("awake", active);
     prompt.placeholder = active
@@ -106,6 +174,32 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   function extend() {
     deadline = performance.now() + silence;
     paint();
+  }
+  function normalize(text) {
+    return text
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+      .trim();
+  }
+  function echo(text) {
+    if (!playback && performance.now() >= echoUntil) return false;
+    const words = normalize(text);
+    return (
+      words &&
+      (" " + spoken + " ").includes(" " + words + " ") &&
+      (words.split(" ").length >= 3 ||
+        /^(approve (the )?change|reject change|yes|confirm|book it|go ahead)$/.test(
+          words,
+        ))
+    );
+  }
+  function interrupt() {
+    if (!playback) return;
+    const old = playback;
+    playback = null;
+    echoUntil = performance.now() + 1200;
+    old.abort();
+    extend();
   }
   function accept(text) {
     const now = performance.now();
@@ -133,25 +227,24 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     display(phraseText);
     if (phraseText.length > prompt.maxLength)
       return stop("Request too long. Review your draft.");
+    clearTimeout(endTimer);
+    endTimer = 0;
     schedule();
   }
   function schedule() {
-    clearTimeout(endTimer);
-    if (phraseText && !interim) endTimer = setTimeout(finish, 1300);
+    if (phraseText && !interim && !endTimer)
+      endTimer = setTimeout(finish, 1300);
   }
   async function finish() {
-    if (
-      !turn ||
-      turn.signal.aborted ||
-      sending ||
-      !phraseText ||
-      interim ||
-      !awake()
-    )
+    endTimer = 0;
+    if (!turn || turn.signal.aborted || sending || !phraseText || interim)
       return;
     if (prompt.value !== phraseText) return stop();
     const current = turn;
     const message = phraseText;
+    const recovered = fallback;
+    fallback = false;
+    clearPartial();
     phraseText = "";
     sending = true;
     activity(false);
@@ -161,22 +254,30 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     mic = null;
     last?.abort();
     label.textContent = "Thinking…";
+    let response;
     try {
-      const response = await converse(message, cycle);
-      if (current.signal.aborted) return;
-      label.textContent = "Speaking…";
-      await output.play(response, current.signal);
-      // Give the speaker tail time to decay before reopening recognition.
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      response = await converse(message, cycle, recovered);
     } catch {
-      if (!current.signal.aborted)
-        toast("Voice reply interrupted. Check the chat before retrying.");
+      response = "Please check your calendar before retrying.";
     }
-    if (current.signal.aborted) return;
+    if (current.signal.aborted || current !== turn) return;
     sending = false;
-    turn = new AbortController();
-    extend();
+    const controller = (playback = new AbortController());
+    spoken = normalize(response);
+    deadline = Infinity;
+    label.textContent = "Speaking · Interrupt anytime";
     listen();
+    if (controller.signal.aborted) return;
+    try {
+      await output.play(response, controller.signal);
+    } catch {
+      if (!controller.signal.aborted)
+        toast("Could not play the reply. Check the chat.");
+    }
+    if (playback !== controller || current.signal.aborted) return;
+    playback = null;
+    echoUntil = performance.now() + 300;
+    extend();
   }
   prompt.addEventListener("input", () => {
     if (turn) stop("Hands-free stopped for typing.");
@@ -197,15 +298,25 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       };
       rec.onspeechstart = () => {
         if (mic !== rec) return;
+        interrupt();
         activity(true);
         if (awake()) {
-          clearTimeout(endTimer);
+          if (phraseText && !interim) {
+            clearTimeout(endTimer);
+            endTimer = setTimeout(finish, 3000);
+          }
+          if (interim) settle();
           extend();
         } else paint();
       };
       rec.onspeechend = () => {
         if (mic !== rec) return;
         activity(false);
+        if (interim) settle(1300);
+        else {
+          clearTimeout(endTimer);
+          endTimer = 0;
+        }
         schedule();
         paint();
       };
@@ -213,26 +324,40 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
         if (mic !== rec) return;
         failures = 0;
         reconnecting = false;
+        if (finalizing && results.length <= committed && lastPartial) return;
         // Browsers revise the entire non-final suffix, sometimes across
         // multiple results. Append each finalized segment exactly once.
         if (!awake() && !previewWake && (interim || phraseText)) discard();
         interim = previewWake = false;
         while (committed < results.length && results[committed].isFinal) {
           const text = results[committed++][0].transcript.trim();
-          if (text) accept(text);
+          if (text && !echo(text)) {
+            interrupt();
+            accept(text);
+          }
           if (mic !== rec) return;
         }
         const partial = [];
         for (let i = committed; i < results.length; i++)
           partial.push(results[i][0].transcript.trim());
-        preview(partial.join(" ").trim());
+        const tail = partial.join(" ").trim();
+        if (tail && !echo(tail)) interrupt();
+        preview(echo(tail) ? "" : tail);
         if (!interim) schedule();
       };
       rec.onerror = ({ error }) => {
-        if (mic !== rec || error === "no-speech") return;
+        if (
+          mic !== rec ||
+          error === "no-speech" ||
+          (error === "aborted" && finalizing)
+        )
+          return;
         if (error === "network") {
           reconnecting = true;
-          discard();
+          if (interim) {
+            discard();
+            toast("Recognition lost connection. Please repeat your request.");
+          }
           paint();
           return;
         }
@@ -247,8 +372,8 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
         mic = null;
         activity(false);
         if (interim) {
-          discard();
-          toast("Speech cut off. Please repeat your request.");
+          settle(1300);
+          return;
         } else schedule();
         failures =
           performance.now() - started < 1000 || reconnecting ? failures + 1 : 0;
@@ -269,6 +394,8 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     if (!turn) return;
     if (document.hidden) {
       // Pause the mic and cancel unsubmitted speech until the tab returns.
+      playback?.abort();
+      playback = null;
       turn.abort();
       clearTimeout(retry);
       clearInterval(ticker);

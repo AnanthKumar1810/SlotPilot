@@ -42,7 +42,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
  <label class="line">Language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
  <div class="actionbox">
  <strong>Hands-free · “Hey SlotPilot”</strong>
- <p>The mic stays on in standby. Your browser may process speech online. After 20 seconds of silence, say the wake phrase again. Requests send automatically after a short pause. ${token ? "Gnani receives the reply text for speech playback." : "Demo replies use your browser voice. Connect live for Gnani."} Say “Approve change” only after reviewing a proposal.</p>
+ <p>The mic stays on in standby. Your browser may process speech online. After 20 seconds of silence, say the wake phrase again. Requests send automatically after a short pause. Speak over a reply to interrupt it. ${token ? "Gnani receives the reply text for speech playback." : "Demo replies use your browser voice. Connect live for Gnani."} Say “Approve change” only after reviewing a proposal.</p>
  <button id="hands-free" class="primary">Enable hands-free</button>
  </div>
  <button id="record" class="outline">Start listening</button>

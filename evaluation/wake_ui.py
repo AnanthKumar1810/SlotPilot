@@ -21,7 +21,7 @@ with sync_playwright() as w:
       window.replies = [];
       window.SpeechSynthesisUtterance = class { constructor(text){this.text=text;} };
       Object.defineProperty(window,"speechSynthesis",{value:{
-        speak(u){window.playing=u; replies.push(u.text);},cancel(){}
+        speak(u){window.playing=u; replies.push(u.text);},cancel(){window.cancelled=(window.cancelled||0)+1;}
       }});
       window.SpeechRecognition = class {
         start() { window.current = this; starts++; this.running = true; }
@@ -74,8 +74,9 @@ with sync_playwright() as w:
         == "find time with Priya tomorrow"
     )
     assert "Option 1" in run("replies[0]"), run("replies")
-    assert not run("current.running")
-    run("say('approve change')")
+    assert run("current.running")
+    run("say(replies[0])")
+    assert not draft()
     tick(24000)
     assert "Speaking" in label()
 
@@ -84,9 +85,13 @@ with sync_playwright() as w:
         tick(350)
         assert run("current.running")
 
-    resume()
+    run("window.first=playing; current.onspeechstart()")
+    assert run("cancelled") == 1
     assert "Listening" in label()
-    run("say('second one')")
+    run("say('second', false)")
+    assert draft() == "second"
+    run("first.onend(); say('second one')")
+    assert draft() == "second one"
     tick(1300)
     assert "approve change" in run("replies[1]")
     resume()
@@ -101,7 +106,7 @@ with sync_playwright() as w:
     run("current.onend()")
     tick(400)
     assert run("starts") == 6
-    tick(19599)
+    tick(19249)
     assert "Listening" in label()
     tick(1)
     run("say('ignore me')")
@@ -116,9 +121,23 @@ with sync_playwright() as w:
         resume()
         tick(20250)
         assert "Standby" in label()
-    run("say('Hey SlotPilot partial',false);current.onend()")
-    tick(500)
-    assert not draft()
+    run("say('Hey SlotPilot list meetings',false);current.onend()")
+    tick(1300)
+    assert run("replies.length") == 8
+    resume()
+    run("current.stop=()=>current.onresult({results:[]});say('list meetings',false)")
+    tick(2600)
+    tick(650)
+    assert run("replies.length") == 9
+    resume()
+    run("say('list meetings');current.onspeechstart()")
+    tick(3000)
+    assert run("replies.length") == 10
+    resume()
+    run("say('approve change',false)")
+    tick(2600)
+    assert "clear confirmation" in run("replies[10]")
+    resume()
     run("""window.hideForTest = (value) => {
         Object.defineProperty(document, 'hidden', {configurable:true,value});
         document.dispatchEvent(new Event('visibilitychange'));
@@ -132,7 +151,7 @@ with sync_playwright() as w:
     assert run("document.documentElement.scrollWidth <= innerWidth")
     run("document.getElementById('wake-stop').click()")
     tick(2000)
-    assert run("replies.length") == 7
+    assert run("replies.length") == 11
     assert not run("current.running")
     page.clock.resume()
     page.fill("#prompt", "")
@@ -143,5 +162,5 @@ with sync_playwright() as w:
     assert not errors, errors
     browser.close()
     print(
-        "Automatic end of turn, echo suppression, follow-ups, approval, sleep and stop passed."
+        "Interruption, stalled recognition, follow-ups, approval, sleep and stop passed."
     )
