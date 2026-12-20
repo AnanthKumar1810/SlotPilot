@@ -75,6 +75,8 @@ async def voice_access(request: Request):
         )
         if isinstance(g, JSONResponse):
             return g
+        if request.url.path.endswith("/voice"):
+            request.state.voice_guest = g
         return os.getenv("GNANI_API_KEY") or JSONResponse({}, 503)
     try:
         result = await request.app.state.client.get(
@@ -121,6 +123,20 @@ async def speak(request: Request):
 
 
 async def voice(request: Request):
+    # Reserve before doing work so concurrent requests cannot overdraw.
+    # Failed attempts still count against the shared provider safety budget.
+    success = False
+    try:
+        response = await transcribe_clip(request)
+        success = response.status_code == 200
+        return response
+    finally:
+        g = getattr(request.state, "voice_guest", None)
+        if g is not None and not success:
+            g.remaining["voice"] += 1
+
+
+async def transcribe_clip(request: Request):
     key = await voice_access(request)
     if isinstance(key, Response):
         return key
@@ -137,7 +153,11 @@ async def voice(request: Request):
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         print("Gnani provider HTTP", code, flush=True)
-        return JSONResponse({}, 429 if code == 429 else 502)
+        return (
+            JSONResponse({"code": "provider_limit"}, 429)
+            if code == 429
+            else JSONResponse({}, 502)
+        )
     except (TimeoutError, httpx.HTTPError) as exc:
         print("Gnani transport", type(exc).__name__, flush=True)
         return JSONResponse({}, 502)

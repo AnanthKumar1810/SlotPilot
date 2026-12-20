@@ -533,7 +533,9 @@ function reply(r, message) {
       r.proposal.tool === "book_appointment" &&
       parse(args.ends_at) - parse(args.starts_at) !== H
     )
-      choices([["Make it an hour", () => suggest("Actually, make it an hour.")]]);
+      choices([
+        ["Make it an hour", () => suggest("Actually, make it an hour.")],
+      ]);
   } else if (slots.length) {
     offers = slots.map((s, i) => ({
       ...s,
@@ -559,12 +561,28 @@ function reply(r, message) {
           () => suggest("Yeah, call it Project Discussion."),
         ],
       ]);
+  } else if (
+    guestMode() &&
+    r.status === "completed" &&
+    r.result?.starts_at &&
+    !r.result.cancelled
+  ) {
+    const length =
+      (parse(r.result.ends_at) - parse(r.result.starts_at)) / 60000;
+    choices(
+      [30, 45, 60]
+        .filter((n) => n !== length)
+        .map((n) => [
+          `Change to ${n} min`,
+          () => suggest(`Change that to ${n} minutes`),
+        ]),
+    );
   } else if (r.result?.appointments) {
     for (const e of r.result.appointments.slice(0, 12))
       choices([[e.title + " · " + pretty(e), () => eventDetails(e)]]);
   } else if (r.status === "clarify" && /how long|duration/i.test(r.message)) {
     choices([
-      ["30 min + Priya", () => suggest("Half an hour. Priya ni kuda add cheyyi.")],
+      ["30 min", () => suggest("30 minutes")],
       ["45 min", () => suggest("45 minutes")],
     ]);
   }
@@ -713,7 +731,7 @@ async function send(raw, approval = null, voice = false) {
       : simulate(payload, { events, draft, slots, pending, day: today() });
     if (guestMode() && r.remaining)
       $("hint").textContent =
-        "Private · Resets on reload · " + r.remaining.chat + " turns left";
+        `Resets on reload · ${r.remaining.chat} turns · ${r.remaining.voice} voice inputs left`;
     session = r.session_id;
     wait.remove();
     logs.unshift({
@@ -755,7 +773,7 @@ async function send(raw, approval = null, voice = false) {
     );
     pending = null;
     // Keep the conversation (and its draft) after a transient provider failure.
-    if (![429, 503].includes(err.status)) session = null;
+    if (!guestMode() && ![429, 503].includes(err.status)) session = null;
     offers = [];
     await refresh();
   } finally {

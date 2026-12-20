@@ -222,6 +222,84 @@ class Regressions(unittest.TestCase):
         self.assertEqual(r["status"], "clarify")
         self.assertNotIn("proposal", r)
 
+    def rahul(self, clock="15:00", minutes=14):
+        self.say(
+            "Book a meeting with Rahul",
+            {
+                "action": "book",
+                "date": day(1),
+                "time": clock,
+                "minutes": minutes,
+                "guests": ["Rahul"],
+            },
+        )
+        return self.approve()["result"]
+
+    def test_duration_phrases_after_approval(self):
+        original = self.rahul()
+        self.planner.reset_mock()
+        for phrase in (
+            "Change the meeting with Rahul to one hour.",
+            "Change the tomorrow meeting with Rahul to one hour.",
+            "Okay, now change the duration to one hour.",
+            "Change that to one hour",
+        ):
+            change = self.say(phrase)
+            args = change["proposal"]["arguments"]
+            self.assertEqual(args["id"], original["id"])
+            self.assertTrue(args["ends_at"].startswith(day(1) + "T16:00"))
+            self.say("Reject proposal")
+        self.assertIn(original, self.rows())
+        self.planner.assert_not_awaited()
+
+    def test_two_named_meetings_and_option(self):
+        first = self.rahul()
+        second = self.rahul("17:30", 30)
+        result = self.say("Change the meeting with Rahul tomorrow to one hour")
+        self.assertEqual(result["status"], "clarify")
+        self.assertIn("5:30 PM", result["message"])
+        proposal = self.say("I choose second option")
+        self.assertEqual(proposal["proposal"]["arguments"]["id"], second["id"])
+        self.approve()
+        self.assertIn(first, self.rows())
+        again = self.say("Okay, now change the duration to one hour.")
+        self.assertIn("already 60", again["message"])
+        self.assertNotIn("proposal", again)
+
+    def test_add_to_recent_meeting(self):
+        original = self.rahul()
+        change = self.say("Okay, with thirty minutes up with Priya, include Priya.")
+        args = change["proposal"]["arguments"]
+        self.assertEqual(args["id"], original["id"])
+        self.assertEqual(args["member_ids"], ["Rahul", "Priya"])
+        self.assertIn("T15:30", args["ends_at"])
+        self.assertIn(original, self.rows())
+        self.approve()
+        self.assertIn(args, self.rows())
+        change = self.say("Okay, now change the duration to one hour.")
+        self.assertEqual(
+            change["proposal"]["arguments"]["member_ids"], ["Rahul", "Priya"]
+        )
+
+    def test_voice_charges_only_success(self):
+        from deploy.voice import UnclearSpeech
+
+        g = guest.sessions[self.h["Authorization"].split()[1]]
+        headers = {**self.h, "Content-Type": "audio/wav"}
+
+        def clip():
+            return self.client.post("/review/voice", headers=headers, content=b"audio")
+
+        with patch.object(interface, "speech", side_effect=UnclearSpeech("no_words")):
+            self.assertEqual(clip().status_code, 422)
+        self.assertEqual(g.remaining["voice"], 60)
+        with patch.object(interface, "speech", return_value="hello"):
+            self.assertEqual(clip().status_code, 200)
+        self.assertEqual(g.remaining["voice"], 59)
+        g.remaining["voice"] = 0
+        self.assertEqual(clip().json()["code"], "guest_voice_limit")
+        self.assertEqual(len(guest.calls), 2)
+
     def test_change_that_to_one_hour(self):
         self.say(
             "Book a meeting with Rahul",

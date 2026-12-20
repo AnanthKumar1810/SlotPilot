@@ -39,8 +39,13 @@ export function pcmWav(samples) {
 
 export function speechIssue(status, code) {
   if (status === 401) return "Session expired. Reconnect to use voice.";
-  if (status === 429)
-    return "Voice limit reached. Type your reply or try later.";
+  if (status === 429) {
+    if (code === "guest_voice_limit")
+      return "Guest voice inputs used up. Type here to keep this calendar.";
+    if (code === "shared_limit")
+      return "Shared reviewer limit reached. Try again later. Your calendar is unchanged.";
+    return "Speech provider is busy. Try again later or type here.";
+  }
   if (status === 422 && code === "invalid_clip")
     return "Recording interrupted. Record again or choose a valid WAV.";
   if (status === 422) return "I missed that. Please repeat.";
@@ -60,7 +65,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
  <small>After 20 seconds of silence, say the wake phrase again.</small>
  <label class="line">Recognition <select id="engine" class="outline"><option value="local">${token ? "Gnani · English + Telugu" : "Local · English demo"}</option><option value="browser">Browser speech</option></select></label>
  <p id="engine-note" role="status"></p>
- ${token.startsWith("guest.") ? "<small>Guest session · 30 min · 20 voice inputs · 20 spoken replies</small>" : ""}
+ ${token.startsWith("guest.") ? "<small>Guest session · 30 min · 60 successful transcriptions · 20 spoken replies</small>" : ""}
  </div>
  <strong>Dictate and edit</strong>
  <p>Review your words before sending them.</p>
