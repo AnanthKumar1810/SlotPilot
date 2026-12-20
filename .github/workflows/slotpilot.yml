@@ -102,7 +102,7 @@ jobs:
           export COMPOSE_FILE=deploy/compose.yaml
           docker compose --profile setup run --build --rm provision
           docker compose run -d --build --use-aliases --name gateway-test -p 127.0.0.1:10000:10000 web
-          docker exec gateway-test python -m unittest deploy.test_gateway
+          docker exec gateway-test python -m unittest deploy.test_gateway deploy.test_guest
           for attempt in 1 2; do
             curl -fsS --retry 30 --retry-all-errors --max-time 6 --retry-delay 2 "$BASE_URL/ready"
             docker exec -e BASE_URL gateway-test python -m deploy.verify

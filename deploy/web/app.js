@@ -49,9 +49,11 @@ const names = {
   "00000000-0000-0000-0000-000000000002": "Rahul",
   "00000000-0000-0000-0000-000000000003": "Priya",
 };
-const guests = (e) => (e.member_ids || []).map((id) => names[id] || id);
+const guests = (e) =>
+  (e.member_ids || []).map((id) => (Object.hasOwn(names, id) ? names[id] : id));
 const colors = ["#735ed5", "#288874", "#dc8758", "#477cbb", "#bd658b"];
 const shades = ["", "sky", "mint", "peach", "rose"];
+const guestMode = () => token.startsWith("guest.");
 let token = "",
   session = null,
   busy = false,
@@ -311,6 +313,10 @@ async function request(path, body, key = token) {
     cache: "no-store",
     signal: AbortSignal.timeout(60000),
   });
+  if (!response.ok && key.startsWith("guest.")) {
+    const reason = await response.json().catch(() => ({}));
+    throw Error(reason.detail || "Guest service unavailable.");
+  }
   if (!response.ok)
     throw Error(
       {
@@ -326,6 +332,8 @@ async function request(path, body, key = token) {
   return response.json();
 }
 async function calendar(key) {
+  if (key.startsWith("guest."))
+    return request("/review/guest/calendar", null, key);
   let rows = [];
   for (let page = 0; page < 50; page++) {
     const more = await request(
@@ -361,20 +369,27 @@ function toggle(key, rows) {
   logs = [];
   $("counter").hidden = true;
   $("mode").classList.toggle("live", !!key);
-  $("mode").textContent = key ? "Live mode" : "Demo mode";
-  $("connect").innerHTML = icon("plug") + (key ? "Disconnect" : "Connect live");
-  $("hint").textContent = key
-    ? "Live calendar · Review changes before approval."
-    : "Demo changes stay in this tab.";
+  $("mode").textContent = guestMode()
+    ? "Guest calendar"
+    : key
+      ? "Live mode"
+      : "Local demo";
+  $("connect").innerHTML =
+    icon("plug") +
+    (guestMode() ? "Organizer" : key ? "Disconnect" : "Connect live");
+  $("hint").textContent = guestMode()
+    ? "Private for 30 min · Changes reset on reload"
+    : key
+      ? "Live calendar · Review changes before approval."
+      : "Demo changes stay in this tab.";
   focus = today();
   reset();
   renderCalendar(true);
 }
 $("connect").onclick = () => {
   if (busy) return toast("Wait for the current request to finish.");
-  if (token) {
-    toggle("", sample(today()));
-    toast("Disconnected. Sample calendar restored.");
+  if (token && !guestMode()) {
+    location.reload();
     return;
   }
   modal(
@@ -420,7 +435,7 @@ function reset() {
   thread.querySelectorAll("button").forEach(
     (b, i) =>
       (b.onclick = () => {
-        if (i === 1 && token) {
+        if (i === 1 && token && !guestMode()) {
           const conflict = events.find(
             (e) =>
               parse(e.starts_at) > Date.now() &&
@@ -598,7 +613,9 @@ async function converse(message, cycle, recovered) {
     true,
   );
   if (!r)
-    return "I couldn't complete the request. Please check your calendar before trying again.";
+    return guestMode()
+      ? "Check the error in chat before retrying."
+      : "I couldn't complete the request. Please check your calendar before trying again.";
   if (pending) {
     const a = { ...r.target, ...r.proposal.arguments };
     const action = {
@@ -685,8 +702,14 @@ async function send(raw, approval = null, voice = false) {
   };
   try {
     const r = token
-      ? await request("/agent/chat", payload)
+      ? await request(
+          guestMode() ? "/review/guest/chat" : "/agent/chat",
+          payload,
+        )
       : simulate(payload, { events, draft, slots, pending, day: today() });
+    if (guestMode() && r.remaining)
+      $("hint").textContent =
+        "Private · Resets on reload · " + r.remaining.chat + " turns left";
     session = r.session_id;
     wait.remove();
     logs.unshift({
@@ -749,5 +772,50 @@ prompt.onkeydown = (e) => {
 };
 $("voice").onclick = () =>
   voiceDialog({ modal, dlg, content, token, prompt, listener });
-reset();
-renderCalendar(true);
+
+async function startWorkspace() {
+  const controls = [
+    prompt,
+    $("connect"),
+    $("voice"),
+    $("reset"),
+    document.querySelector(".send"),
+  ];
+  controls.forEach((c) => (c.disabled = true));
+  try {
+    const response = await fetch("/review/guest", {
+      method: "POST",
+      headers: { "X-SlotPilot": "guest" },
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!response.ok) throw Error("Guest service unavailable");
+    const data = await response.json();
+    if (!data.access?.startsWith("guest.") || !Array.isArray(data.events))
+      throw Error();
+    toggle(data.access, data.events);
+    const current = data.access;
+    setTimeout(() => {
+      if (token !== current) return;
+      listener.stop();
+      $("mode").textContent = "Guest expired";
+      $("hint").textContent = "Reload to start a new guest calendar.";
+      events = [];
+      thread.replaceChildren();
+      logs = [];
+      prompt.value = "";
+      offers = [];
+      pending = null;
+      slots = [];
+      renderCalendar();
+      toast("Guest session expired. Reload to start again.");
+    }, data.expires_in * 1000);
+  } catch {
+    toggle("", sample(today()));
+    $("hint").textContent = "Local only · Reload to retry Gemini and Gnani.";
+  } finally {
+    controls.forEach((c) => (c.disabled = false));
+  }
+}
+startWorkspace();

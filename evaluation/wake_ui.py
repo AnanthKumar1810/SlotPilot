@@ -16,6 +16,9 @@ with sync_playwright() as w:
         "https://review.test/**",
         lambda r: r.fulfill(path=web / (r.request.url.split("/")[-1] or "index.html")),
     )
+    page.route(
+        "https://review.test/review/guest", lambda r: r.fulfill(status=503, body="")
+    )
     page.add_init_script("""
       window.starts = 0;
       window.replies = [];

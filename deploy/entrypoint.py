@@ -19,7 +19,7 @@ from starlette.routing import Route
 
 from slotpilot.access import provision
 
-from . import release
+from . import guest, release
 from .interface import routes as interface_routes
 
 SERVICES = {
@@ -232,9 +232,13 @@ async def lifespan(app):
                 )
             )
             app.state.release_args = (None, None, None)
+            janitor = asyncio.create_task(guest.cleanup())
             try:
                 yield
             finally:
+                janitor.cancel()
+                with suppress(asyncio.CancelledError):
+                    await janitor
                 check.cancel()
                 with suppress(asyncio.CancelledError):
                     await check

@@ -47,12 +47,13 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
  <label class="line">Recognition <select id="engine" class="outline"><option value="local">${token ? "Gnani · English + Telugu" : "Local · English demo"}</option><option value="browser">Browser speech</option></select></label>
  <p id="engine-note"></p>
  ${token ? "" : '<label id="voice-access">Optional Gnani speech for the sample calendar<input id="voice-token" type="password" autocomplete="off" maxlength="256" placeholder="SlotPilot organizer token"></label><p id="voice-info">With a token, active audio and replies go to Gnani. Your calendar stays in Demo mode. Never enter a provider key here.</p>'}
+ ${token.startsWith("guest.") ? "<p>30 minutes · 30 chat turns · 20 voice inputs · 20 spoken replies</p>" : ""}
  <button id="hands-free" class="primary">Enable hands-free</button>
  </div>
  <label class="line">Browser language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
  <button id="record" class="outline">Start listening</button>
  <p id="status" role="status"></p>
- <details><summary>Gnani · Telugu-English</summary><p>Connect live to record up to 25 seconds or choose a WAV up to 30 seconds. Only Transcribe sends audio to Gnani. Use synthetic data.</p><button id="capture" class="outline">Record clip</button><input type="file" accept=".wav,audio/wav" aria-label="Choose WAV recording"><audio id="preview" style="width:100%" controls hidden></audio><button id="upload" class="outline">Transcribe</button></details>
+ <details><summary>Gnani · Telugu-English</summary><p>Record up to 25 seconds or choose a WAV up to 30 seconds. Transcribe sends the clip to Gnani. Use synthetic data.</p><button id="capture" class="outline">Record clip</button><input type="file" accept=".wav,audio/wav" aria-label="Choose WAV recording"><audio id="preview" style="width:100%" controls hidden></audio><button id="upload" class="outline">Transcribe</button></details>
  <p id="error" class="error"></p>
  <textarea placeholder="Review your transcript…" rows="3" aria-label="Transcript"></textarea>
  <div class="actions"><button id="insert" class="primary">Insert into chat</button></div>`,
@@ -94,7 +95,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
     el("engine-note").textContent = local
       ? "First use downloads about 47 MB. Wake detection runs locally. " +
         (token
-          ? "Active speech goes to Gnani for English and Telugu. Replies use Gnani."
+          ? "After wake, Gnani transcribes English and Telugu and speaks replies. Gemini receives requests and calendar context. Use fictional data."
           : "Demo uses sample events and your device’s voice. Connect live for real bookings.")
       : "Your browser may process speech online, including in standby.";
     if (!token) {

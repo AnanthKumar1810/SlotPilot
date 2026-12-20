@@ -214,6 +214,12 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
               signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
               redirect: "error",
             });
+            if (response.status === 429)
+              throw Error(
+                "Voice limit reached. Continue by typing or try later.",
+              );
+            if (response.status === 401 && token.startsWith("guest."))
+              throw Error("Session expired. Reload for a fresh calendar.");
             if (!response.ok)
               throw Error(
                 "Speech request failed (" +

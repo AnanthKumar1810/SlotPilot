@@ -12,6 +12,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from . import guest
 from .timbre import synthesize
 from .voice import transcribe
 
@@ -68,6 +69,13 @@ async def voice_access(request: Request):
     auth = request.headers.getlist("authorization")
     if len(auth) != 1:
         return JSONResponse({}, 401)
+    if auth[0].startswith("Bearer " + guest.PREFIX):
+        g = guest.access(
+            request, "voice" if request.url.path.endswith("/voice") else "speak"
+        )
+        if isinstance(g, JSONResponse):
+            return g
+        return os.getenv("GNANI_API_KEY") or JSONResponse({}, 503)
     try:
         result = await request.app.state.client.get(
             "http://127.0.0.1:8000/appointments?limit=1",
@@ -139,6 +147,9 @@ async def voice(request: Request):
 
 
 routes = [
+    Route("/review/guest", guest.create, methods=["POST"]),
+    Route("/review/guest/calendar", guest.calendar),
+    Route("/review/guest/chat", guest.chat, methods=["POST"]),
     Route("/", home),
     Route("/assets/decoder.js", decoder),
     Route("/assets/offline-voice.js", offline_voice),
