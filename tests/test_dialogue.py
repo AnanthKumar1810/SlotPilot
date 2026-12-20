@@ -81,7 +81,14 @@ def test_no_context_after_unverified_or_cancelled_turn():
 
 def test_telugu_slot_selection_requires_current_offer_and_exact_intent():
     state = snapshot({"slots": SLOTS})
-    for phrase in ("రెండో స్లాట్ బుక్ చెయ్యి.", "rendu slot book cheyyi.", "రెండోది", "rendo slot"):
+    for phrase in (
+        "రెండో స్లాట్ బుక్ చెయ్యి.",
+        "rendu slot book cheyyi.",
+        "రెండోది",
+        "rendo slot",
+        "rendu slot book cheyyu",
+        "rendu slot book chey",
+    ):
         assert resolve(phrase, state, NOW) == resolve("second one", state, NOW)
         assert resolve(phrase, {}, NOW) == phrase
         assert resolve(phrase, state, NOW + timedelta(minutes=15)) == phrase

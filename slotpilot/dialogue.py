@@ -17,7 +17,7 @@ TELUGU_CHOICES = (
     r"(?:రెండోది|rendodi|(?:రెండో|రెండవ|rendo|rendu|rendava) {slot})",
     r"(?:మూడోది|moododi|(?:మూడో|మూడవ|moodo|mudo|moodava) {slot})",
 )
-SLOT = r"(?:slot|స్లాట్)(?: (?:book|బుక్) (?:chey|cheyyi|cheyi|చెయ్యి|చేయి))?"
+SLOT = r"(?:slot|స్లాట్)(?: (?:book|బుక్) (?:chey(?:y?[iu])?|చెయ్యి|చేయి|చేయు|చెయ్యు))?"
 TELUGU_SELECTIONS = tuple(re.compile(term.format(slot=SLOT)) for term in TELUGU_CHOICES)
 MOVE = re.compile(
     r"(?:move|reschedule) it (?:to )?([a-z]+|\d{4}-\d{2}-\d{2}) "
