@@ -222,8 +222,66 @@ class Regressions(unittest.TestCase):
         self.assertEqual(r["status"], "clarify")
         self.assertNotIn("proposal", r)
 
+    def test_change_that_to_one_hour(self):
+        self.say(
+            "Book a meeting with Rahul",
+            {
+                "action": "book",
+                "guests": ["Rahul"],
+                "date": day(1),
+                "time": "15:00",
+                "minutes": 30,
+            },
+        )
+        original = self.approve()["result"]
+        before = self.rows()
+        self.planner.reset_mock()
+        change = self.say("Change that to one hour.", {"action": "book", "minutes": 60})
+        self.assertEqual(change["status"], "confirm", change)
+        self.planner.assert_not_awaited()
+        self.assertEqual(change["proposal"]["tool"], "reschedule_appointment")
+        args = change["proposal"]["arguments"]
+        for key in ("id", "title", "member_ids", "starts_at"):
+            self.assertEqual(args[key], original[key])
+        self.assertTrue(args["ends_at"].startswith(day(1) + "T16:00"))
+        self.assertEqual(self.rows(), before)
+        self.assertEqual(self.approve()["status"], "completed")
+        self.assertEqual(len(self.rows()), len(before))
+        self.assertIn(args, self.rows())
+
+    def test_duration_conflict_does_not_change_booking(self):
+        self.book("Review", day(1), "15:00")
+        before = self.rows()
+        r = self.say("Make it two hours", {"action": "book", "minutes": 120})
+        self.assertEqual(r["status"], "conflict")
+        self.assertNotIn("proposal", r)
+        self.assertEqual(self.rows(), before)
+
+    def test_duration_change_after_new_conversation_needs_target(self):
+        self.book("Review", day(1), "15:00")
+        self.sid = None
+        r = self.say("Make it an hour", {"action": "book", "minutes": 60})
+        self.assertNotIn("proposal", r)
+        self.assertEqual(r["status"], "clarify")
+
+    def test_revise_pending_duration_preserves_title(self):
+        self.say(
+            "Book Sprint check",
+            {
+                "action": "book",
+                "title": "Sprint check",
+                "date": day(1),
+                "time": "15:00",
+                "minutes": 30,
+            },
+        )
+        r = self.say("Actually, make it an hour.", {"action": "clarify"})
+        self.assertEqual(r["proposal"]["tool"], "book_appointment")
+        self.assertEqual(r["proposal"]["arguments"]["title"], "Sprint check")
+        self.assertIn("T16:00", r["proposal"]["arguments"]["ends_at"])
+
     def test_duration_is_not_a_title(self):
-        for phrase in ("Make it an hour", "Book our meeting"):
+        for phrase in ("Book a meeting with Rahul for an hour", "Book our meeting"):
             r = self.say(
                 phrase,
                 {

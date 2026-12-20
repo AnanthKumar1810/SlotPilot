@@ -338,6 +338,64 @@ DISCARD = re.compile(
 )
 
 
+def duration_edit(message):
+    """Return minutes only for a complete, unambiguous duration correction."""
+    words = " ".join(re.sub(r"[,.!?-]", " ", message.casefold()).split())
+    match = re.fullmatch(
+        r"(?:(?:actually|please|no) )?(?:change|make|set|update) "
+        r"(?:it|this|that|the meeting|the duration|its duration|that meeting) "
+        r"(?:(?:to|for) )?(.+?)(?: please)?",
+        words,
+    )
+    if not match:
+        return None
+    amount = match[1]
+    if amount in ("half an hour", "half hour"):
+        return 30
+    if amount in ("one and a half hours", "an hour and a half"):
+        return 90
+    part = re.fullmatch(
+        r"([0-9]{1,4}|a|an|one|two|three|fifteen|twenty|thirty|forty five|sixty|ninety) *(hours?|hrs?|minutes?|mins?)",
+        amount,
+    )
+    if not part:
+        return None
+    names = {
+        "a": 1,
+        "an": 1,
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "fifteen": 15,
+        "twenty": 20,
+        "thirty": 30,
+        "forty five": 45,
+        "sixty": 60,
+        "ninety": 90,
+    }
+    count = int(part[1]) if part[1].isdigit() else names[part[1]]
+    return count * (60 if part[2].startswith("h") else 1)
+
+
+def revise_duration(g, minutes):
+    # Only an explicit, session-bound reference can update an approved row.
+    if g.draft.get("action") in ("book", "move", "find"):
+        return decide(g, {"action": g.draft["action"], "minutes": minutes})
+    if not g.last or not any(e["id"] == g.last["id"] for e in g.events):
+        return ask("Which meeting should I change? Tell me the title or start time.")
+    start = datetime.fromisoformat(g.last["starts_at"]).astimezone(IST)
+    return decide(
+        g,
+        {
+            "action": "move",
+            "date": start.date().isoformat(),
+            "time": start.strftime("%H:%M"),
+            "minutes": minutes,
+        },
+        last_id=g.last["id"],
+    )
+
+
 def spoken_time(iso):
     t = datetime.fromisoformat(iso).astimezone(IST)
     return t.strftime("%-I:%M %p").replace(":00 ", " ") + " on " + t.strftime("%A")
@@ -402,7 +460,7 @@ def resolve(g, data, d, action, message):
     return None, "Which one: " + options + "?"
 
 
-def decide(g, d, message=""):
+def decide(g, d, message="", *, last_id=None):
     action = d.get("action") or g.draft.get("action")
     now = datetime.now(IST)
     if action == "list":
@@ -451,6 +509,8 @@ def decide(g, d, message=""):
         )
         d.setdefault("date", d["target_date"])
     data = g.draft.copy()
+    if last_id is not None:
+        data["target_id"] = last_id
     for k in ("title", "date", "time", "window", "target"):
         v = d.get(k)
         if isinstance(v, str) and v.strip() and len(v) <= 100 and v.isprintable():
@@ -723,6 +783,8 @@ async def chat(request):
                 g.slots = []
                 g.recent = []
                 result = outcome("completed", "Discarded. Nothing changed.")
+            elif (minutes := duration_edit(message)) is not None:
+                result = revise_duration(g, minutes)
             elif choice and g.slots:
                 result = decide(
                     g,
