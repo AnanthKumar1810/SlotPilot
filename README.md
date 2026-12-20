@@ -2,21 +2,33 @@
 
 ## Reviewer quick start
 
-Use the HTTPS origin and temporary organizer key provided privately by the operator.
-A public host has not yet been verified for this build. The **gateway** exposes
-`/docs` (REST), `/mcp` (Streamable HTTP), `/agent/chat` and `/ready`.
+[REST docs](https://slotpilot-review-5ysi.onrender.com/docs) · [Readiness](https://slotpilot-review-5ysi.onrender.com/ready) · [OpenAPI](https://slotpilot-review-5ysi.onrender.com/openapi.json)
+
+| Interface | Endpoint |
+| --- | --- |
+| MCP Streamable HTTP | `https://slotpilot-review-5ysi.onrender.com/mcp` |
+| Agent chat (POST) | `https://slotpilot-review-5ysi.onrender.com/agent/chat` |
+
+The free demo can take a minute to wake up. Check readiness first.
+Use the organizer token supplied privately by the operator. MCP requires an
+authenticated client. An anonymous browser request should return 401.
+Use synthetic calendar data only.
+
+
 For local Docker Desktop setup see [Windows](#run-on-windows-11-with-docker-desktop).
 For hosted inference and two-account testing see [the release checklist](deploy/REVIEW.md).
 For a temporary [Render deployment with Gemini and optional voice input](deploy/RENDER.md), use the reviewer-readiness branch.
 
-Run these from a Bash terminal with BASE_URL set to the gateway origin and API_TOKEN set privately.
+Run in Bash. Paste the organizer token at the hidden prompt.
 
 ```bash
+export BASE_URL=https://slotpilot-review-5ysi.onrender.com
+read -rs -p "Organizer token: " API_TOKEN; echo
 curl -fsS "$BASE_URL/ready"
 curl -fsS -H "Authorization: Bearer $API_TOKEN" "$BASE_URL/appointments?limit=2"
 curl -fsS -H "Authorization: Bearer $API_TOKEN" "$BASE_URL/reports/upcoming?limit=2"
 curl -fsS -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"message":"Could you show me my meetings?"}' "$BASE_URL/agent/chat"
+  -d '{"message":"List my meetings"}' "$BASE_URL/agent/chat"
 ```
 
 Try “Find a 45-minute slot with Rahul and Priya tomorrow afternoon, then book the second one”
@@ -74,7 +86,14 @@ client and from 9.178 to 6.577 ms with four. These are single-run observations.
 [Conversation harness results](evaluation/scripted-conversation-result.json)
 cover 25 cases using scripted provider responses with a real database, MCP
 and gateway restart. They exercise the test harness and application logic only.
-Hosted-model accuracy, public TLS and Windows startup remain unverified.
+On December 20, 2026, deployment a9e5506 passed external HTTPS checks for
+readiness, docs, OpenAPI, anonymous access rejection and MCP origin rejection.
+The optional SLOTPILOT_VERIFY_DEMO=1 startup check ran inside the deployed
+gateway with an organizer token. It verified a REST read, discovery of nine
+MCP tools, an MCP list call, Gemini 3.1 Flash-Lite meeting lookup and chat
+history. Disable the check after use to avoid a model request on every startup.
+The 25-scenario results above are local. The full hosted conversation suite,
+authenticated external MCP writes and Windows startup remain unverified.
 See [the live benchmark procedure](deploy/REVIEW.md#conversation-evaluation-on-an-isolated-gateway).
 
 
