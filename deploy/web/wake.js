@@ -122,6 +122,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   }
   // The latest revision replaces the entire unfinished suffix.
   function preview(text) {
+    if (/^(right|try|um|uh)$/i.test(text.trim())) text = "";
     const phrase = awake() ? text : candidate(text);
     const match = wake.exec(phrase);
     previewWake = !awake() && !!match;
@@ -134,7 +135,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       if (previewWake) previewUntil = performance.now() + silence;
       clearTimeout(endTimer);
       endTimer = 0;
-      if (awake()) extend();
+      if (awake() && !/^(?:right|try|uh|um)$/i.test(text)) extend();
       const tail = previewWake
         ? phrase.slice(match.index + match[0].length)
         : text.replace(wake, " ");
@@ -157,6 +158,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     playback?.abort();
     playback = null;
     echoUntil = 0;
+    spoken = "";
     activity(false);
     previewWake = reconnecting = false;
     prompt.placeholder = hint;
@@ -207,7 +209,8 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
               Math.ceil((deadline - performance.now()) / 1000) +
               "s"
             : "Standby · Say “Hey SlotPilot”";
-    if (label.textContent !== status) label.textContent = status;
+    const shown = status + (access && device ? " · Gnani" : "");
+    if (label.textContent !== shown) label.textContent = shown;
   }
   function extend() {
     deadline = performance.now() + silence;
@@ -220,6 +223,10 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       .trim();
   }
   function echo(text) {
+    // Suppress a late transcription of an entire spoken reply even if the
+    // recognizer finishes after playback has already stopped.
+    if (spoken && normalize(text) === spoken && spoken.split(" ").length >= 5)
+      return true;
     if (!playback && performance.now() >= echoUntil) return false;
     const words = normalize(text);
     return (
@@ -259,8 +266,40 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     } else {
       text = text.replace(wake, " ");
     }
+    // Do not feed filler or garbled background speech back through the speaker.
+    const words = normalize(text);
+    if (
+      words &&
+      (/^(?:(?:right|try|uh+|um+|hmm+|ah+|er+|okay|ok|all right|yeah right) ?)+$/.test(
+        words,
+      ) ||
+        (!access &&
+          !phraseText &&
+          !/^(?:(?:please|can you|could you|i want to|i need to|let s|actually|no) )?(?:book|schedule|arrange|set up|find|list|show|what|move|cancel|make|reject|approve|yes|yeah|yep|no|confirm|go ahead|avunu|first|second|third|the first|the second|the third|choose|pick|call|rahul|priya|with|i said|i meant|today|tomorrow|at|for|half|an hour|one|fifteen|thirty|forty|sixty|morning|afternoon|evening|repu|\d+)\b/i.test(
+            words.replace(/^right (?=(?:book|schedule|list|find)\b)/, ""),
+          ) &&
+          !/[\u0c00-\u0c7f]/u.test(words)))
+    ) {
+      if (!phraseText) display("");
+      if (!awake()) extend();
+      if (turn && !note) {
+        note = "Unclear speech · Please repeat";
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => {
+          note = "";
+          paint();
+        }, 1700);
+      }
+      return;
+    }
+    if (note.startsWith("Unclear speech")) {
+      clearTimeout(noteTimer);
+      note = "";
+    }
     extend();
     if (!text.trim()) return;
+    if (!access)
+      text = text.replace(/^right[, ]+(?=(?:book|schedule|list|find)\b)/i, "");
     phraseText = [phraseText, text.trim()].filter(Boolean).join(" ");
     display(phraseText);
     if (phraseText.length > prompt.maxLength)
@@ -347,7 +386,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
             endTimer = setTimeout(finish, 3000);
           }
           if (interim) settle();
-          extend();
+          paint();
         } else paint();
       };
       rec.onspeechend = () => {
@@ -463,6 +502,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       device?.close();
       device = null;
       clearTimeout(noteTimer);
+      note = "";
       deadline = 0;
       bar.classList.remove("awake");
       label.textContent = "Mic paused";

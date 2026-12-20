@@ -1,5 +1,53 @@
 import { pcmWav } from "./voice.js";
 
+// Both decoders hear the same PCM. Bias only wake and supported meeting
+// phrases. Never use constrained decoding for approvals, times or arbitrary names.
+export function selectSpeech(free, guided, uncertain) {
+  if (!guided || uncertain) return free;
+  const prefix = /^hey slot pilot\b */i;
+  const head = prefix.test(guided) ? "hey slot pilot " : "";
+  const command = guided.replace(prefix, "");
+  if (head && !command && !free.match(/\b(book|schedule|list|find|meeting)\b/))
+    return head.trim();
+  const start = /^(?:(?:can you|please) )?(?:book|schedule|set up|find|list)\b/;
+  if (!start.test(command)) return free;
+  const raw = free.slice(
+    Math.max(0, free.search(/\b(?:book|schedule|set up|list|find)\b/)),
+  );
+  if (
+    /\b(?:approve|reject|cancel|confirm|don't|do not|never|not|instead)\b/.test(
+      free,
+    )
+  )
+    return free;
+  // A well-formed command with an out-of-directory name must be clarified.
+  if (
+    /^(?:book|schedule|set up) (?:a )?(?:meeting|call) with \w+/.test(raw) &&
+    !/ with (?:rahul|priya)\b/.test(raw)
+  )
+    return head + raw;
+  if (
+    /\b(?:rahul|priya)\b/.test(raw) &&
+    !command.includes(raw.match(/\b(?:rahul|priya)\b/)[0])
+  )
+    return head + raw;
+  if (
+    !guided.includes("[unk]") &&
+    /^(?:(?:can you|please) )?(?:book|schedule|set up) (?:a )?(?:meeting|call) with (?:rahul|priya)(?: and (?:rahul|priya))?$/.test(
+      command,
+    ) &&
+    !/\b(?:tomorrow|today|at|for|and|minutes|hour)\b/.test(
+      raw.replace(/rahul and priya/, ""),
+    ) &&
+    (!free || /\b(?:meeting|call|book|schedule|with)\b/.test(free))
+  )
+    return guided;
+  if (start.test(raw)) return head + raw;
+  return head && !guided.includes("[unk]") && command.split(" ").length < 5
+    ? guided
+    : free;
+}
+
 let modelPromise;
 function getModel() {
   if (!modelPromise)
@@ -15,14 +63,15 @@ function getModel() {
       worker.onerror = fail;
       const sessions = new Map();
       class Decoder {
-        constructor() {
+        constructor(guided = false) {
+          this.guided = guided;
           this.id = crypto.randomUUID();
           this.handlers = {};
           sessions.set(this.id, this);
           this.post("start");
         }
         post(op, frame) {
-          worker.postMessage({ op, id: this.id, frame });
+          worker.postMessage({ op, id: this.id, frame, guided: this.guided });
         }
         acceptWaveformFloat(frame) {
           this.post("audio", frame);
@@ -118,6 +167,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
       this.controller.abort();
       receiver = null;
       this.decoder?.remove();
+      this.guided?.remove();
       this.decoder = null;
     }
     capture() {
@@ -129,6 +179,10 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         active = false,
         waiting = false,
         noise = 0.002;
+      let guided = "",
+        guidedPartial = "",
+        uncertain = false,
+        done = new Set();
       let finalized = "",
         last = "",
         results = [];
@@ -141,12 +195,13 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
       const finish = async () => {
         if (waiting || signal.aborted) return;
         waiting = true;
-        const local = finalized.trim() || last;
+        const free = finalized.trim() || last;
+        const local = selectSpeech(free, guided.trim(), uncertain);
         let text = local;
         const match = wake.exec(local);
         try {
           if (token && (awake() || match)) {
-            status("Transcribing…");
+            status("Gnani · Transcribing…");
             const samples = new Float32Array(blocks.length * 512);
             blocks.forEach((b, i) => samples.set(b, i * 512));
             const response = await fetch("/review/voice", {
@@ -166,11 +221,12 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
                   "). Check live access or try demo mode.",
               );
             text = (await response.json()).text;
-            if (!awake() && match && !wake.test(text)) {
-              // Never infer a wake phrase from an arbitrary cloud transcript.
-              if (!local.slice(match.index + match[0].length).trim())
-                text = "hey slot pilot";
-              else text = local;
+            // The local decoder is the wake detector. Keep the provider's words.
+            if (match && !wake.test(text)) {
+              text = !local.slice(match.index + match[0].length).trim()
+                ? "hey slot pilot"
+                : "hey slot pilot " +
+                  text.replace(/^hey[, ]+slo[twd]\s*pilot[, .]*/i, "");
             }
           }
           if (signal.aborted) return;
@@ -188,30 +244,54 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         active = false;
         quiet = loud = 0;
         waiting = false;
-        finalized = last = "";
+        finalized = last = guided = guidedPartial = "";
+        uncertain = false;
+        done.clear();
+        this.guided.remove();
         this.decoder.remove();
         setup();
       };
       const setup = () => {
-        const r = (this.decoder = new model.KaldiRecognizer(16000));
-        r.on("partialresult", (d) => {
-          if (this.decoder !== r || waiting) return;
-          const text = (finalized + " " + (d.result.partial || "")).trim();
-          if (text && text !== last) {
-            last = text;
-            emit(text, false);
-          }
-        });
-        r.on("result", (d) => {
-          if (this.decoder !== r || waiting) return;
-          const piece = d.result.text?.trim();
-          if (piece) {
-            finalized = (finalized + " " + piece).trim();
-            last = finalized;
-            emit(last, false);
-          }
-          if (quiet >= 31 || blocks.length >= 875) finish();
-        });
+        const raw = (this.decoder = new model.KaldiRecognizer());
+        const biased = (this.guided = new model.KaldiRecognizer(true));
+        const update = () => {
+          const text = selectSpeech(last, guidedPartial, uncertain);
+          if (text) emit(text, false);
+        };
+        for (const r of [raw, biased]) {
+          r.on("partialresult", (d) => {
+            if (this.decoder !== raw || waiting) return;
+            const text = (
+              (r === raw ? finalized : guided) +
+              " " +
+              (d.result.partial || "")
+            ).trim();
+            if (r === raw) last = text;
+            else guidedPartial = text;
+            update();
+          });
+          r.on("result", (d) => {
+            if (this.decoder !== raw || waiting) return;
+            const piece = d.result.text?.trim();
+            if (piece) {
+              if (r === raw)
+                last = finalized = (finalized + " " + piece).trim();
+              else {
+                guidedPartial = guided = (guided + " " + piece).trim();
+                uncertain ||= d.result.result?.some(
+                  (w) =>
+                    /^(rahul|priya|hey|slot|pilot)$/.test(w.word) &&
+                    w.conf < 0.72,
+                );
+              }
+              update();
+            }
+            if (quiet >= 31 || blocks.length >= 875) {
+              done.add(r);
+              if (done.size === 2) finish();
+            }
+          });
+        }
       };
       setup();
       receiver = (frame) => {
@@ -231,14 +311,19 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           blocks = pre;
           pre = [];
           this.onspeechstart();
-          for (const b of blocks) this.decoder.acceptWaveformFloat(b, 16000);
+          for (const b of blocks) {
+            this.guided.acceptWaveformFloat(b);
+            this.decoder.acceptWaveformFloat(b);
+          }
           return;
         }
         if (quiet >= 31 || blocks.length >= 875) return;
         blocks.push(frame);
-        this.decoder.acceptWaveformFloat(frame, 16000);
+        this.guided.acceptWaveformFloat(frame);
+        this.decoder.acceptWaveformFloat(frame);
         quiet = voiced ? 0 : quiet + 1;
         if (quiet === 31 || blocks.length === 875) {
+          this.guided.retrieveFinalResult();
           this.decoder.retrieveFinalResult();
           const r = this.decoder;
           setTimeout(() => {

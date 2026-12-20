@@ -127,6 +127,8 @@ export function simulate(p, { events, draft, slots, pending, day }) {
   const clean = text
     .trim()
     .replace(/[.?!]+$/, "")
+    .replace(/^(?:can you|could you|i want to|i need to|please) /, "")
+    .replace(/^(book|schedule|arrange|set up) (?:a )?phone call/, "$1 a call")
     .replace(/a\.m\b/g, "am")
     .replace(/p\.m\b/g, "pm")
     .replace(/\b([ap]) m\b/g, "$1m")
@@ -143,6 +145,19 @@ export function simulate(p, { events, draft, slots, pending, day }) {
   const meeting = clean.match(
     /^(?:please )?(?:schedule|set up|book|arrange) (?:a )?(?:meeting|call) with (rahul|priya)(?: and (rahul|priya))?(?= |$)/,
   );
+  const guest = clean.match(
+    /^(?:(?:i said|i meant|with|no|actually)[, ]+)*(rahul|priya)$/,
+  );
+  if (
+    !meeting &&
+    /^(?:schedule|set up|book|arrange) (?:a )?(?:meeting|call)(?: with\b.*)?$/.test(
+      clean,
+    )
+  ) {
+    draft.meeting = { people: [] };
+  }
+  if (guest && draft.meeting)
+    draft.meeting.people = [guest[1] === "rahul" ? "Rahul" : "Priya"];
   if (meeting || draft.meeting) {
     if (meeting)
       draft.meeting = {
@@ -174,12 +189,14 @@ export function simulate(p, { events, draft, slots, pending, day }) {
         { thirty: 30, fifteen: 15, "forty five": 45, sixty: 60 }[duration[1]];
     if (/half (?:an )?hour/.test(clean)) info.minutes = 30;
     else if (/(?:an|one|1) hour/.test(clean)) info.minutes = 60;
+    if (!info.people.length)
+      return clarify("I missed the name. Who should I invite, Rahul or Priya?");
     const who = info.people.join(" and ");
     if (!info.day)
       return clarify(
         "When should I schedule the meeting with " +
           who +
-          "? Try tomorrow at 3 PM for 30 minutes.",
+          "? Tell me the day, start time and duration.",
       );
     if (info.hour == null && !info.window)
       return clarify("What time should I look for?");
@@ -275,6 +292,6 @@ export function simulate(p, { events, draft, slots, pending, day }) {
     );
   }
   return clarify(
-    "Try “Book Review tomorrow at 3 PM for 30 minutes” or “List my meetings”. Connect live for free-form Gemini chat.",
+    "I missed that request. Would you like to book a meeting or list your meetings?",
   );
 }

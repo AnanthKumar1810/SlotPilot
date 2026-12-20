@@ -44,10 +44,27 @@ with sync_playwright() as w:
     run = page.evaluate
     draft = page.locator("#prompt").input_value
     label = page.locator("#wake-label").inner_text
+    tick = page.clock.fast_forward
+    assert "Standby" in label()
+    run("say('Hey SlotPilot')")
+    for noise in (
+        "right",
+        "try",
+        "right became eating a drop it",
+        "right what the book",
+        "right the a meeting look am eating withdrawal",
+    ):
+        run("(text)=>say(text)", noise)
+        tick(1800)
+        assert not draft() and not run("replies.length"), (
+            noise,
+            draft(),
+            run("replies"),
+        )
+    tick(21000)
     assert "Standby" in label()
     run("say('background talking')")
     assert not draft()
-    tick = page.clock.fast_forward
     run("say('background words',false)")
     assert not draft()
     run("say('Hey SlotPilot list',false)")
@@ -159,6 +176,13 @@ with sync_playwright() as w:
     page.click("#voice")
     page.select_option("#engine", "browser")
     page.click("#hands-free")
+    page.wait_for_timeout(150)
+    run("say('Hey SlotPilot book a meeting with rocket')")
+    page.wait_for_timeout(1500)
+    assert "missed the name" in run("replies.at(-1)")
+    run("playing.onend(); say('I meant Rahul')")
+    page.wait_for_timeout(1500)
+    assert "meeting with Rahul" in run("replies.at(-1)")
     run("current.onerror({error:'not-allowed'})")
     assert page.locator("#wake-bar").is_hidden()
     assert not errors, errors

@@ -44,8 +44,9 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
     `<div class="actionbox">
  <strong>Hands-free · “Hey SlotPilot”</strong>
  <p>Wait for Standby, then say “Hey SlotPilot, schedule a meeting with Rahul.” Pause to send. Speak to interrupt. After 20 seconds of silence, say the wake phrase again.</p>
- <label class="line">Recognition <select id="engine" class="outline"><option value="local">On device · English</option><option value="browser">Browser speech</option></select></label>
+ <label class="line">Recognition <select id="engine" class="outline"><option value="local">${token ? "Gnani · English + Telugu" : "Local · English demo"}</option><option value="browser">Browser speech</option></select></label>
  <p id="engine-note"></p>
+ ${token ? "" : '<label id="voice-access">Optional Gnani speech for the sample calendar<input id="voice-token" type="password" autocomplete="off" maxlength="256" placeholder="SlotPilot organizer token"></label><p id="voice-info">With a token, active audio and replies go to Gnani. Your calendar stays in Demo mode. Never enter a provider key here.</p>'}
  <button id="hands-free" class="primary">Enable hands-free</button>
  </div>
  <label class="line">Browser language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
@@ -96,6 +97,9 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
           ? "Active speech goes to Gnani for English and Telugu. Replies use Gnani."
           : "Demo uses sample events and your device’s voice. Connect live for real bookings.")
       : "Your browser may process speech online, including in standby.";
+    if (!token) {
+      el("voice-access").hidden = el("voice-info").hidden = !local;
+    }
     el("engine").disabled = busy;
     record.disabled = busy || !Speech;
     capture.disabled = busy || !supported || !token;
@@ -168,8 +172,12 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
   }
   el("hands-free").onclick = () => {
     const language = el("language").value;
+    const engine = el("engine").value;
+    const access =
+      token || (engine === "local" ? el("voice-token").value.trim() : "");
+    if (!token) el("voice-token").value = "";
     dlg.close();
-    listener.start(language, token, el("engine").value);
+    listener.start(language, access, engine);
   };
   record.onclick = () => {
     if (active) {
