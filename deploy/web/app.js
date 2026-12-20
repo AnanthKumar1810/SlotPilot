@@ -1,4 +1,5 @@
 import { sample, simulate } from "./demo.js";
+import { handsFree } from "./wake.js";
 import { voiceDialog } from "./voice.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
@@ -68,6 +69,13 @@ const thread = $("thread"),
   dlg = $("dialog"),
   content = $("content"),
   prompt = $("prompt");
+const listener = handsFree({
+  prompt,
+  bar: $("wake-bar"),
+  label: $("wake-label"),
+  stopButton: $("wake-stop"),
+  toast,
+});
 function sizeCalendar() {
   const small = innerWidth <= 680;
   for (const o of $("view").options) o.disabled = small && Number(o.value) > 3;
@@ -101,6 +109,7 @@ function toast(s) {
   notice = setTimeout(() => ($("toast").hidden = true), 4500);
 }
 function modal(title, html) {
+  listener.stop();
   $("heading").textContent = title;
   content.innerHTML = html;
   if (!dlg.open) dlg.showModal();
@@ -397,6 +406,7 @@ dlg.addEventListener("close", () => {
   content.replaceChildren();
 });
 function reset() {
+  listener.stop();
   if (busy) return;
   session = null;
   offers = [];
@@ -640,6 +650,7 @@ prompt.onkeydown = (e) => {
     send(prompt.value);
   }
 };
-$("voice").onclick = () => voiceDialog({ modal, dlg, content, token, prompt });
+$("voice").onclick = () =>
+  voiceDialog({ modal, dlg, content, token, prompt, listener });
 reset();
 renderCalendar(true);

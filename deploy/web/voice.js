@@ -34,13 +34,18 @@ async function wav(blob) {
   return new Blob([view.buffer], { type: "audio/wav" });
 }
 
-export function voiceDialog({ modal, dlg, content, token, prompt }) {
+export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   modal(
     "Voice input",
     `<p>Use a synthetic meeting request. Review the transcript before sending. Your browser may process speech using its online service.</p>
  <label class="line">Language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
- <button id="record" class="primary">Start listening</button>
+ <div class="actionbox">
+ <strong>Hands-free · “Hey SlotPilot”</strong>
+ <p>The mic stays on in standby. Your browser may process speech online. After 20 seconds of silence, say the wake phrase again. Review and send your draft manually.</p>
+ <button id="hands-free" class="primary">Enable hands-free</button>
+ </div>
+ <button id="record" class="outline">Start listening</button>
  <p id="status" role="status"></p>
  <details><summary>Gnani · Telugu-English</summary><p>Connect live to record up to 25 seconds or choose a WAV up to 30 seconds. Only Transcribe sends audio to Gnani. Use synthetic data.</p><button id="capture" class="outline">Record clip</button><input type="file" accept=".wav,audio/wav" aria-label="Choose WAV recording"><audio id="preview" style="width:100%" controls hidden></audio><button id="upload" class="outline">Transcribe</button></details>
  <p id="error" class="error"></p>
@@ -75,6 +80,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
     }
   }
   function lock(busy) {
+    el("hands-free").disabled = busy || !Speech;
     record.disabled = busy || !Speech;
     capture.disabled = busy || !supported || !token;
     upload.disabled = input.disabled = busy || !token;
@@ -144,6 +150,11 @@ export function voiceDialog({ modal, dlg, content, token, prompt }) {
     status.textContent =
       "Microphone recognition is unavailable in this browser. Try Chrome or Edge.";
   }
+  el("hands-free").onclick = () => {
+    const language = el("language").value;
+    dlg.close();
+    listener.start(language);
+  };
   record.onclick = () => {
     if (active) {
       active.stop();

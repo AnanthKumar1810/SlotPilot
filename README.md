@@ -6,6 +6,8 @@ Start in **Demo mode**. Select **Resolve a scheduling conflict**, choose an alte
 
 For **Connect live**, use the organizer API_TOKEN provided privately. Credentials stay in page memory. Live actions reach the shared seeded calendar. Select **Find time with Rahul & Priya**, choose a slot, then approve or reject. Open **Agent activity** to see returned tool calls. The calendar refreshes after changes and every minute while visible. Dates use India time.
 
+For continuous dictation, open **Voice input → Enable hands-free** in a browser supporting speech recognition. Say “Hey SlotPilot, find time with Priya” and continue speaking. Each new speech segment resets a 20-second silence timer. Standby ignores dictation until the next “Hey SlotPilot”. The microphone remains active in standby and browser recognition may use an online service. Only the editable draft changes. Review it before pressing Send. Stop mic, hiding the tab, opening a dialog, or resetting the chat ends hands-free mode. Browser recognition is separate from Gnani clip transcription.
+
 Microphone input requires a supporting browser and permission. The browser may process speech online. For Gnani, connect live and open Voice input → Gnani · Telugu-English. Record a clip (25 seconds) or select a WAV (30 seconds, under 4 MB), listen back, then choose Transcribe. This step sends the audio to Gnani and requires GNANI_API_KEY on the gateway. Recording and transcription leave the message editable until you send it. Use fictional data only.
 
 The interface ships with the Docker gateway. A local development server on the individual REST port only serves the API. For browser regression instructions see [the reviewer test](evaluation/reviewer_ui.py).
