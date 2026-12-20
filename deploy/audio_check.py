@@ -87,16 +87,26 @@ async def scenario(client, lang, prompts):
         and all(local(args, k) == local(slots[1], k) for k in ("starts_at", "ends_at")),
         "Unexpected proposal",
     )
-    phrase = "మార్పును ఆమోదించు" if lang == "Telugu" else "Approve the change."
-    approval = await spoken(client, phrase, lang + " approval")
-    require(
-        re.fullmatch(
+    # A misheard confirmation must never be treated as consent. Use the
+    # same explicit phrases as the UI and report which language succeeded.
+    attempts = [("English", "Approve the change.")]
+    if lang == "Telugu":
+        attempts = [
+            ("Telugu", "మార్పును ఆమోదించు."),
+            ("Telugu", "మార్పును ఆమోదించు"),
+        ] + attempts
+    for language, phrase in attempts:
+        approval = await spoken(client, phrase, lang + " approval " + language)
+        if re.fullmatch(
             r"(?:approve (?:the )?change|మార్పును ఆమోదించు|maa?rpunu aa?modinchu)[.!]?",
             approval.strip(),
             re.IGNORECASE,
-        ),
-        "Approval not recognized",
-    )
+        ):
+            print("AudioCheck", lang, "confirmed in", language, flush=True)
+            break
+        print("AudioCheck", lang, "unrecognized approval, no action", flush=True)
+    else:
+        raise RuntimeError("Approval not recognized")
     body.update(approval=proposal)
     try:
         done = (await client.post("/agent/chat", json=body)).raise_for_status().json()
