@@ -109,7 +109,7 @@ async def speak(request: Request):
     if not 1 <= len(text) <= 450 or not text.isprintable():
         return JSONResponse({}, 400)
     try:
-        async with asyncio.timeout(18):
+        async with asyncio.timeout(18), guest.synthesis_lane:
             audio = await synthesize(text, key)
     except httpx.HTTPStatusError as exc:
         print("Timbre provider HTTP", exc.response.status_code, flush=True)
@@ -132,12 +132,13 @@ async def voice(request: Request):
             return JSONResponse({}, 413)
         data.extend(chunk)
     try:
-        text = await asyncio.to_thread(speech, data, key)
+        async with asyncio.timeout(24), guest.speech_lane:
+            text = await asyncio.to_thread(speech, data, key)
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         print("Gnani provider HTTP", code, flush=True)
         return JSONResponse({}, 429 if code == 429 else 502)
-    except httpx.HTTPError as exc:
+    except (TimeoutError, httpx.HTTPError) as exc:
         print("Gnani transport", type(exc).__name__, flush=True)
         return JSONResponse({}, 502)
     except (ValueError, OSError, wave.Error, EOFError, KeyError) as exc:

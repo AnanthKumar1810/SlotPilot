@@ -28,6 +28,10 @@ sessions = {}
 calls = deque()
 starts = deque()
 pool = asyncio.Semaphore(6)
+# The speech plan accepts one transcription at a time. Serialize short
+# clips per gateway process without blocking chat or playback.
+speech_lane = asyncio.Lock()
+synthesis_lane = asyncio.Lock()
 
 
 def reply(data, status=200):
@@ -145,15 +149,33 @@ def access(request, kind):
         return error(401, "Guest session expired. Reload for a new private calendar.")
     if g.remaining[kind] <= 0:
         return error(429, f"Guest {kind} limit reached for this session.")
-    if kind != "calendar" and (
-        not allow(calls, 60, 60, now) or not allow(hourly, 360, 3600, now)
-    ):
+    if kind != "calendar" and not reserve_call(now):
         return error(429, "Shared reviewer budget reached. Try again later.")
     g.remaining[kind] -= 1
     return g
 
 
 hourly = deque()
+
+
+def reserve_call(now):
+    return allow(calls, 60, 60, now) and allow(hourly, 360, 3600, now)
+
+
+async def interpret(g, message):
+    # Only model interpretation is replayable. Never repeat an approval.
+    try:
+        return await plan(g, message)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in (500, 502, 503, 504):
+            raise
+        print("Guest planner transient HTTP", exc.response.status_code, flush=True)
+    except (httpx.TransportError, KeyError, IndexError, TypeError, ValueError) as exc:
+        print("Guest planner transient issue", type(exc).__name__, flush=True)
+    await asyncio.sleep(0.7)
+    if not reserve_call(time.monotonic()):
+        raise TimeoutError
+    return await plan(g, message)
 
 
 async def calendar(request):
@@ -254,6 +276,7 @@ def apply(g, body):
         row["cancelled"] = True
     g.draft = {}
     g.slots = []
+    g.recent = []
     return outcome(
         "completed",
         f"{verb} {row['title']} on your private guest calendar.",
@@ -465,7 +488,7 @@ async def chat(request):
             else:
                 source = "Gemini"
                 async with asyncio.timeout(20):
-                    decision = await plan(g, message)
+                    decision = await interpret(g, message)
                 result = decide(g, decision)
                 g.recent.append(message)
         if result.get("proposal"):
@@ -486,6 +509,7 @@ async def chat(request):
             )
         )
     except httpx.HTTPStatusError as exc:
+        print("Guest Gemini HTTP", exc.response.status_code, flush=True)
         return error(
             429 if exc.response.status_code == 429 else 503,
             "Gemini is temporarily unavailable. Please retry later.",

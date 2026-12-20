@@ -106,3 +106,11 @@ class GuestTests(unittest.TestCase):
         for _ in range(30):
             self.assertEqual(self.turn({}, self.b).status_code, 422)
         self.assertEqual(self.turn({}, self.create()).status_code, 429)
+
+    def test_retry_only_interpretation(self):
+        self.planner.side_effect = [ValueError(), {"action": "list"}]
+        result = self.turn({"message": "list", "request_id": "recover"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.planner.await_count, 2)
+        self.assertEqual(result.json()["remaining"]["chat"], 29)
+        self.assertEqual(len(guest.calls), 2)

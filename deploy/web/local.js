@@ -211,7 +211,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
                 Authorization: "Bearer " + token,
                 "Content-Type": "audio/wav",
               },
-              signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+              signal: AbortSignal.any([signal, AbortSignal.timeout(26000)]),
               redirect: "error",
             });
             if (response.status === 429)
