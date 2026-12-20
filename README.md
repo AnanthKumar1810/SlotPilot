@@ -1,132 +1,82 @@
-# SlotPilot 0.8 · Scheduling agent, REST and MCP
+<div align="center">
 
-This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0004 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
+# SlotPilot
 
-## Reviewer guide
+**Book a meeting, change your mind, and keep the same calendar entry.**
 
-| Phase | Key change | Evidence |
-|---|---|---|
-| [5](docs/SlotPilot-Phase5-Report.md) | Persistent conversation state and scoped SQL reports | 16 new tests, 89 total |
-| [6](docs/SlotPilot-Phase6-Report.md) | Model tool selection, approval and conflict checks | 93 tests and a five-turn simulated provider run |
-| [7](docs/SlotPilot-Phase7-Report.md) | Cross-interface checks and booking race | [40/40 direct](evaluation/local-results.json) |
-| [8](docs/SlotPilot-Phase8-Report.md) | Single gateway, role separation and restart verification | [40/40 through the gateway](evaluation/gateway-results.json) |
+[Open the live workspace](https://slotpilot-review-5ysi.onrender.com/) · [Explore the REST API](https://slotpilot-review-5ysi.onrender.com/docs) · [View CI runs](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml)
 
-### December 20 verification
+</div>
 
-See the [release review](docs/Release-review.md) for follow-up fixes, [40 gateway outcomes](evaluation/release-acceptance.json), [200 timed reads](evaluation/gateway-evidence.json) and a prioritized development plan. The two acceptance routes exercise the same scenarios with the local planner. All three [GitHub jobs](https://github.com/AnanthKumar1810/SlotPilot/actions/runs/50573227502) passed on commit 7b904ac, covering Compose, the gateway with local TLS, and a [five-turn Ollama run](evaluation/live-model-result.json). That run used Qwen2.5 3B with AGENT_EXPLICIT_ROUTING=1. The model selects an operation and code preserves the literal fields. Free-form native tool calling failed earlier trials. See the [configuration and limits](docs/Release-review.md#what-the-live-model-experiment-measures).
+SlotPilot is a scheduling assistant with a REST API for applications and nine Model Context Protocol (MCP) tools for agents. Both interfaces use the same Python scheduling service. PostgreSQL enforces availability for every participant, even when two clients try to book the same time.
 
-For a **fresh dedicated Docker host** with a domain already pointing to it and ports 80 and 443 free, run `bash scripts/launch-demo.sh your.actual.domain` once from the repository root. This creates a private $HOME/slotpilot.env, provisions PostgreSQL, starts Caddy and the gateway, checks public readiness and runs authenticated checks internally. The script refuses to replace an existing environment. See [deployment and recovery](deploy/README.md) for upgrades and external verification. If setup stops, keep the secret file and inspect Compose logs before resuming. Protect the file and share only an individual demo credential through a private channel. Public hosting requires an independently verified endpoint.
+**Branch guide** · This default branch contains the organizer backend. The [full application](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness) adds the web workspace, English and Telugu voice controls, guest calendars and optional saved memory. The hosted demo uses that version.
 
-Each tool trace now records its purpose, attempt and outcome. For example, a local booking checks availability, executes a change and reads back its target. The session endpoint returns this ordered trace after a restart. A model-selected write must also pass approval, including a target snapshot for edits.
+| I want to… | Start here | What I need |
+| --- | --- | --- |
+| Try a conversation | [Two-minute walkthrough](#try-slotpilot) | A browser and fictional meeting details |
+| Run REST, MCP and chat | [Backend quickstart](#run-the-backend) | Git, Docker Compose v2 and Python 3.12 |
+| Run the voice workspace | [Full application setup](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#run-the-web-workspace) | Docker, Gemini and Gnani keys |
+| Build a client | [Interface reference](#interface-reference) | A bearer token for the target environment |
+| Review the implementation | [Architecture](#architecture) · [Tests](#verification) · [Code map](#code-map) | A disposable database for write tests |
 
-### Three-minute demo after local setup
+## Try SlotPilot
 
-1. Run `python -m slotpilot.demo` to compare a REST write with its MCP retry and read the cancellation through both interfaces.
-2. Run `python -m slotpilot.agent_demo` on a fresh demo calendar to show a booking, collision, alternative slots and cancellation.
-3. Run `python evaluation/run.py --output result.json` and inspect the race and conversation checks. Ten competing requests should produce one success and nine conflicts. The final cancellation must affect the selected alternative alone. See the [evaluation guide](evaluation/README.md).
+Open the [hosted workspace](https://slotpilot-review-5ysi.onrender.com/) and wait for **Guest calendar**. A cold start can take about a minute. Use sample data. No sign-in or personal provider keys are needed.
 
-Use synthetic records. These commands leave history. Model mode has a separate [verification procedure](docs/SlotPilot-Phase6-Report.md).
+| Your message | What to check |
+| --- | --- |
+| “Book a meeting with Rahul tomorrow at 3 PM for 30 minutes.” | Check the date, participant and end time on the proposal. The calendar should still be unchanged. |
+| “I approve.” | One meeting appears from 3:00 to 3:30 PM IST. |
+| “Change that to one hour.” | The next proposal refers to the same meeting and ends at 4:00 PM. |
+| “Reject it.” | The original 30-minute meeting stays on the calendar. |
 
-## Local chat quick start
+If the slot is already occupied, choose a free alternative. A suggestion does not reserve a time.
 
-The [agent walkthrough](docs/SlotPilot-Phase4-Report.md) covers the chat API, exact example commands, provider settings, approval and verification. The agent runs at http://127.0.0.1:8002/docs and calls the MCP server. Local mode uses a limited command grammar. An optional OpenAI-compatible model can select tools and propose changes. Return the session_id on follow-up requests. See the [Phase 5 memory and guardrail report](docs/SlotPilot-Phase5-Report.md).
+The guest calendar is separate from the organizer API. To try voice, select **Voice → Enable hands-free**, allow the microphone, wait for **Standby** and say “Hey SlotPilot, list my meetings.” See [voice and memory](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#voice-and-memory) for data handling and limits.
 
-Start the services below. With the requirements installed on the host, run `python -m slotpilot.agent_demo` from this directory with API_TOKEN set. It books a meeting, asks for the same slot, checks alternatives and cancels the original booking. Use a trusted demo calendar.
+## Run the backend
 
-## REST and MCP
+This starts PostgreSQL 16, FastAPI, the MCP server and the organizer chat service on your machine. It works without a model key. The root Compose stack serves API documentation on port 8000. For the browser app, start with the [full application branch](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#run-the-web-workspace).
 
-Use the [Phase 3 engineering report](docs/SlotPilot-Phase3-Report.md) for all nine tools, their REST equivalents, review findings and test results. The local REST documentation is at http://127.0.0.1:8000/docs and the Streamable HTTP endpoint is http://127.0.0.1:8001/mcp. Both use the same bearer credentials. The MCP endpoint requires an MCP client.
+### 1. Clone and configure
 
-After the setup below, run `python -m slotpilot.demo` on the host with project dependencies installed and API_TOKEN set. It creates a meeting through REST, retries it through MCP and verifies the cancellation across both interfaces. It leaves a cancelled record.
+Run these commands in PowerShell or Bash. Use Python 3.12 as `python` and start Docker Desktop or Docker Engine first.
 
-## Scheduling operations
-
-| Operation | Behavior |
-|---|---|
-| GET /appointments | Lists meetings you organize, sorted by start then ID. Defaults to active only, limit 50, offset 0. Use include_cancelled=true for history. |
-| POST /appointments/{id}/members | Send {"member_id":"00000000-0000-0000-0000-000000000002"} to invite Rahul. A busy or duplicate guest returns 409. |
-| DELETE /appointments/{id}/members/{member_id} | Removes a guest and releases their reservation. The organizer cannot be removed. |
-| POST /availability | Takes a JSON body to keep guest lists out of URLs. Returns whole-window availability and the earliest non-overlapping suggestions. |
-
-Bookings last at most 24 hours. Cancelled meetings cannot be edited. Queries check the organizer and up to 50 unique guests over at most 31 days. A suggestion does not reserve the slot. Only a successful write does. For example, try this request at /docs after booking the 15:00 demo below.
-
-```json
-{
-  "starts_at":"2035-05-01T15:00:00+05:30",
-  "ends_at":"2035-05-01T17:00:00+05:30",
-  "member_ids":["00000000-0000-0000-0000-000000000002"],
-  "duration_minutes":30,
-  "limit":3
-}
+```sh
+git clone --branch main https://github.com/AnanthKumar1810/SlotPilot.git
+cd SlotPilot
+docker compose version
+python -c "import secrets; d=secrets.token_hex(24); f=open('.env','x'); print('DB_PASSWORD='+d,'API_TOKEN='+secrets.token_hex(32),sep=chr(10),file=f); f.close()"
 ```
 
-With only the 15:00–15:45 meeting booked, the first suggestion starts at 15:45 IST (10:15 UTC). The available field means the entire window is free, independent of whether a requested duration fits.
+The last command creates an ignored `.env` file with two independent secrets and refuses to overwrite it. If you already have one, check the two values and skip generation. Keep `DB_PASSWORD` with its database volume. Changing the file alone cannot rotate an existing PostgreSQL password. Shell variables take precedence over `.env`.
 
-## Identity and retries
+### 2. Start and check the services
 
-Seed uses API_TOKEN for the first demo account. Running seed again restores that configured key. Never use demo seeding in production. For a second actor run python -m slotpilot.issue_key 00000000-0000-0000-0000-000000000002 in the configured virtual environment or prefix with docker compose exec api. Save the printed secret privately. Running the command again revokes the previous key. Only a SHA-256 digest is stored in api_keys. Use a fresh high-entropy secret per actor.
-
-Use an optional Idempotency-Key header on every mutation. Use 1–128 characters drawn from letters, digits, period, underscore, tilde and hyphen. Retry the same operation, target and body with the same key after a network failure. The transaction commits both the mutation and its receipt. Matching retries return the original snapshot even if the appointment has since changed. Fetch the appointment to see current state. Reusing a key for a different operation or payload returns 409. Failed writes do not consume the key. Receipts are retained indefinitely in this local build.
-
-## Run on Windows 11 with Docker Desktop
-
-In PowerShell, open the extracted SlotPilot directory. Generate two independent secrets for this terminal. Keep this terminal open for subsequent commands.
-
-```powershell
-$env:DB_PASSWORD = python -c "import secrets;print(secrets.token_hex(24))"
-$env:API_TOKEN = python -c "import secrets;print(secrets.token_hex(32))"
-docker compose up --build -d api mcp agent
-docker compose logs api mcp agent
-Invoke-RestMethod http://127.0.0.1:8000/ready
-python smoke.py
+```sh
+docker compose -f compose.yaml config --quiet
+docker compose -f compose.yaml up --build -d --wait api mcp agent
+docker compose -f compose.yaml ps
 ```
 
-Wait for startup before checking readiness. The API container runs migrations and seeds three demo users. Open http://127.0.0.1:8000/docs and paste the value of $env:API_TOKEN into Authorize. The database volume persists across restarts. Keep the same DB_PASSWORD for that volume, using a private password manager. Changing the environment variable alone cannot rotate an existing database password.
+On startup, `api` runs Alembic migrations and seeds a fictional organizer, Rahul and Priya. Wait for the services to become healthy.
 
-Run tests in an isolated temporary database and stop the stack when finished.
+| Service | Local address | First check |
+| --- | --- | --- |
+| REST | [Swagger UI](http://127.0.0.1:8000/docs) | [Readiness](http://127.0.0.1:8000/ready) returns HTTP 200. |
+| MCP | `http://127.0.0.1:8001/mcp` | Connect with Streamable HTTP and discover nine tools. |
+| Agent | [Chat API](http://127.0.0.1:8002/docs) | [Health](http://127.0.0.1:8002/health) returns HTTP 200. |
 
-```powershell
-docker compose --profile test run --build --rm tests
-docker compose --profile test down
+### 3. Make an authenticated request
+
+Open Swagger UI, select **Authorize**, and paste just the value of `API_TOKEN` from your local `.env`. Execute `GET /appointments`. An empty list is a valid first result. For a command-line check, run this from the repository root. It uses the token already inside the API container.
+
+```sh
+docker compose exec -T api python -c "import os,urllib.request as u; r=u.Request('http://127.0.0.1:8000/appointments?limit=2',headers={'Authorization':'Bearer '+os.environ['API_TOKEN']}); print(u.urlopen(r,timeout=5).read().decode())"
 ```
 
-## Direct setup with Python 3.12 and PostgreSQL 16
-
-Create an empty disposable database named slotpilot_test owned by a local development role with permission to create tables and types. Set DATABASE_URL to its connection URL using your own credentials. URL-encode any special characters. The test suite requires a database name ending in _test. Use a separate database for real development.
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements-test.txt
-$env:DATABASE_URL = "postgresql://USER:PASSWORD@127.0.0.1:5432/slotpilot_test"
-$env:API_TOKEN = python -c "import secrets;print(secrets.token_hex(32))"
-python -m alembic upgrade head
-python -m pytest -q
-python -m slotpilot.seed
-python -m uvicorn slotpilot.api:app
-```
-
-For direct setup, open another terminal with the same virtual environment and DATABASE_URL. Start the MCP service with the following command.
-
-```powershell
-python -m uvicorn slotpilot.mcp_server:create_app --factory --host 127.0.0.1 --port 8001
-```
-
-Start the agent in another activated terminal. Set DATABASE_URL for conversation storage in that process.
-
-```powershell
-python -m uvicorn slotpilot.agent:app --host 127.0.0.1 --port 8002
-```
-
-Run python smoke.py in a separate terminal with the same API_TOKEN. It books a demo meeting, checks a conflict, moves the meeting and cancels it. It leaves a cancelled record. Use only on local demo data. Alembic downgrade to base deletes the tables and is only for disposable databases.
-
-## Learn the backend in three passes
-
-1. **Database** — Read db/versions in revision order, then run python -m pytest -q tests/test_schema.py. One meeting has a reservation per participant. The exclusion constraint rejects rows where the same person has overlapping active time ranges. The interval includes the start and excludes the end, so 15:00–15:45 and 15:45–16:00 can coexist. A deferred foreign key allows the appointment to be inserted first and requires an organizer reservation by commit.
-2. **Scheduling** — Read slotpilot/scheduling.py alongside tests/test_scheduling.py. The service converts aware times to UTC, locks participants in stable order, inserts the appointment and reservations in one transaction, then returns the stored record. A failed move rolls back the meeting and every reservation. Cancellation keeps history and releases the slot. The REST and MCP adapters call these same functions.
-3. **HTTP** — Read slotpilot/api.py, tests/test_api.py and smoke.py. The server looks up each key digest to identify its organizer. POST /appointments creates a meeting. GET, PATCH and DELETE /appointments/{id} fetch, move and cancel it. Missing or invalid tokens return 401, inaccessible meetings 404, conflicts 409 and invalid inputs 422. GET /health checks the process. GET /ready checks the schema and presence of a key. The pool allows eight connections per process.
-
-Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The organizer is added automatically.
+To exercise a write, use `POST /appointments` in Swagger. Supply a fresh `Idempotency-Key` such as `review-001` and this body.
 
 ```json
 {
@@ -137,10 +87,187 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 }
 ```
 
-**Mentor exercise** — Book an adjacent meeting, then try moving the first into the second. After the 409, fetch the first appointment and verify it still begins at 09:30 UTC. Explain why checking availability before inserting would allow two clients to see the same free slot. Read tests/test_race.py for a simultaneous 20-connection example.
+The organizer is included automatically. The UUID ending in `2` belongs to Rahul. Priya’s ends in `3`.
+
+1. Copy the returned appointment ID. Repeat the same request with the same key and check that the ID stays the same.
+2. Repeat with a **new** key. Expect HTTP 409 because the participants are busy.
+3. Use `DELETE /appointments/{appointment_id}` with the original ID to cancel. List with `include_cancelled=true` to inspect the history.
+
+Stop the local services with `docker compose down`. This keeps the named database volume. Avoid `down -v` unless you intend to delete that data.
+
+### Alternative setup
+
+<details>
+<summary>Run the three Python services without Docker</summary>
+
+Create and activate a Python 3.12 virtual environment. Set `DATABASE_URL` to a dedicated PostgreSQL 16 database owned by a development role and export a random `API_TOKEN`. Use the same environment in each terminal. A connection string has the form `postgresql://USER:PASSWORD@127.0.0.1:5432/slotpilot_dev`.
+
+```sh
+python -m pip install -r requirements-test.txt
+python -m alembic upgrade head
+python -m slotpilot.seed
+```
+
+Run one command per terminal, in order. Leave the Docker services stopped to avoid port conflicts.
+
+```sh
+python -m uvicorn slotpilot.api:app --host 127.0.0.1 --port 8000
+python -m uvicorn slotpilot.mcp_server:create_app --factory --host 127.0.0.1 --port 8001
+python -m uvicorn slotpilot.agent:app --host 127.0.0.1 --port 8002
+```
+
+For `python -m pytest -q tests`, switch to a separate disposable database whose name ends in `_test` and migrate it first. Never point the tests at the hosted database.
+
+</details>
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Client["Application"] --> REST["REST API"]
+    Chat["Organizer chat"] --> Agent["Planner and approval checks"]
+    Agent --> MCP["MCP server"]
+    External["MCP client"] --> MCP
+    REST --> Core["Scheduling service"]
+    MCP --> Core
+    Core --> DB[("Appointments and reservations")]
+    Agent <--> History[("Conversation state and traces")]
+```
+
+**Two clients, one booking rule.** The organizer agent discovers and calls tools using the caller’s credentials. Direct REST and MCP requests can write immediately. Model-proposed changes require approval. The offline planner supports a limited grammar and can execute explicit commands directly.
+
+**Why overlapping requests cannot both win.** The service converts timezone-aware input to UTC and locks participants in a consistent order. A transaction writes the appointment and one reservation per participant. A PostgreSQL exclusion constraint rejects overlapping active reservations for the same person. Intervals include the start and exclude the end, so a 3:45 PM meeting can follow one ending at 3:45 PM.
+
+**How retries work.** Send the same `Idempotency-Key`, operation, target and body after a network failure. A matching retry returns the stored result, even if the meeting has changed since then. Fetch the appointment for current state. Reusing a key with a different request returns 409. A failed write leaves no successful receipt.
+
+## Interface reference
+
+| Service | Hosted endpoint | Access |
+| --- | --- | --- |
+| Status and schema | [Readiness](https://slotpilot-review-5ysi.onrender.com/ready) · [OpenAPI JSON](https://slotpilot-review-5ysi.onrender.com/openapi.json) | Public |
+| REST | [Interactive docs](https://slotpilot-review-5ysi.onrender.com/docs) | Public docs, authenticated scheduling |
+| MCP | `https://slotpilot-review-5ysi.onrender.com/mcp` | Authenticated MCP client |
+| Organizer chat | `POST https://slotpilot-review-5ysi.onrender.com/agent/chat` | Organizer credential |
+
+The browser guest session does not authorize direct organizer calls. Use local credentials against localhost only. For hosted testing, request a credential privately from the operator. Never paste a provider API key into the workspace.
+
+Use `Authorization: Bearer <token>` for protected operations. A browser visit to `/mcp` without credentials can return 401. To exercise MCP, choose **Streamable HTTP**, supply the URL and authorization header, then initialize the session and list tools.
+
+| Action | REST | MCP tool |
+| --- | --- | --- |
+| Book | `POST /appointments` | `book_appointment` |
+| Read one | `GET /appointments/{id}` | `get_appointment` |
+| List | `GET /appointments` | `list_appointments` |
+| Move | `PATCH /appointments/{id}` | `reschedule_appointment` |
+| Cancel | `DELETE /appointments/{id}` | `cancel_appointment` |
+| Invite | `POST /appointments/{id}/members` | `add_member` |
+| Remove | `DELETE /appointments/{id}/members/{member_id}` | `remove_member` |
+| Check a window | `POST /availability` | `check_availability` |
+| Find openings | `POST /availability` with `duration_minutes` | `suggest_slots` |
+
+An availability query checks the organizer and up to 50 guests across at most 31 days. The `available` flag describes the **whole window**. A busy window can still contain shorter openings. Appointments can last up to 24 hours.
+
+On this branch the organizer controls access to meeting details and membership. The newer web branch adds participant reads and self-removal.
+
+### Organizer chat
+
+Authorize separately in the [agent docs](http://127.0.0.1:8002/docs). Send `POST /agent/chat` with the following JSON.
+
+```json
+{"message": "List my meetings"}
+```
+
+Return the response’s `session_id` on subsequent turns. Inspect `GET /agent/sessions/{session_id}` for the ordered trace. For a model proposal, review the tool and arguments before returning the matching approval. See the [agent protocol](docs/SlotPilot-Phase4-Report.md) and [memory and reports](docs/SlotPilot-Phase5-Report.md).
+
+To enable a model, set `AGENT_MODEL`, `AGENT_MODEL_URL` (the full OpenAI-compatible chat completions endpoint) and `AGENT_MODEL_KEY` in `.env`, then run `docker compose up -d agent`. Leave them unset for deterministic local evaluation. Use fictional data because the model provider receives conversation context.
 
 ## Verification
 
-112 tests passed locally with `python -m pytest -q tests deploy/test_gateway.py`, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
+Run the container suite against a disposable `slotpilot_test` database. The test profile uses temporary storage separate from the development volume.
 
-Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker was tested on Linux CI. Windows execution is unverified. Remaining work includes rate limiting, scoped participant access, receipt retention policy and public deployment. The separate deployment stack uses restricted runtime database roles.
+```sh
+docker compose --profile test run --build --rm tests
+```
+
+For the cross-interface checks, keep the three local services running. Install the client dependencies on the host and export the same `API_TOKEN` into the shell that runs the demos. Python scripts do not automatically read the Compose `.env` file.
+
+<details>
+<summary>PowerShell setup</summary>
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:API_TOKEN = ((Get-Content .env | Where-Object { $_ -match '^API_TOKEN=' }) -split '=', 2)[1]
+```
+
+</details>
+
+<details>
+<summary>Bash setup</summary>
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+export API_TOKEN="$(sed -n 's/^API_TOKEN=//p' .env)"
+```
+
+</details>
+
+| Command | What it checks |
+| --- | --- |
+| `python smoke.py` | Create, conflict, move and cancel through REST |
+| `python -m slotpilot.demo` | Discover nine tools, retry a REST booking through MCP, cancel through MCP and verify through REST |
+| `python -m slotpilot.agent_demo` | Follow a local scheduling conversation through conflict recovery |
+| `python evaluation/run.py --output result.json` | Exercise REST, MCP, agent sessions and concurrent bookings on a quiet, seeded calendar |
+
+These checks write sample appointments and leave history. Run them only on a disposable instance with the local planner. See the [evaluation guide](evaluation/README.md) for endpoint overrides and cleanup.
+
+### Recorded results
+
+| Evidence | Scope |
+| --- | --- |
+| [Gateway acceptance](evaluation/release-acceptance.json) | 40 of 40 checks passed using the local planner, with zero cleanup failures. |
+| [Model experiment](evaluation/live-model-result.json) | A constrained five-turn Qwen 2.5 3B run with explicit routing. |
+
+These are saved runs. For the current branch, check the [workflow history](https://github.com/AnanthKumar1810/SlotPilot/actions?query=branch%3Amain). Test microphone recognition separately on the intended device.
+
+## Deployment
+
+Use this branch for the standalone services or the API gateway. The [Render configuration](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness) for the hosted voice workspace lives on `reviewer-readiness`.
+
+For a dedicated Docker host, follow the [gateway runbook](deploy/README.md). The [deployment stack](deploy/compose.yaml) uses Caddy for HTTPS and separate PostgreSQL roles for API writes, reports and agent state. Expose only the ingress. Keep database credentials and provider keys in server-side secret storage.
+
+The seeded directory is designed for trusted testing. A user with a valid key and a known participant ID can reserve that person’s time without a separate invitation acceptance step. Do not load personal or company calendars into the demo.
+
+## Troubleshooting
+
+| Symptom | Next check |
+| --- | --- |
+| Compose reports a missing value | Run from the directory containing `compose.yaml` and `.env`. Check `DB_PASSWORD` and `API_TOKEN`. |
+| Localhost refuses the connection | Run `docker compose ps -a` and `docker compose logs --tail 60 db api mcp agent`. Look for a port collision or a failed migration. Redact secrets before sharing logs. |
+| Database authentication fails after a restart | Restore the password associated with the existing volume. Regenerating `.env` cannot change that password. |
+| HTTP 401 or 404 | Check the bearer credential, target environment and meeting ownership. A valid token does not grant access to every appointment. |
+| HTTP 409 or 422 | For 409, check overlapping participants and reused request keys. For 422, check timestamps, offsets and required fields in Swagger. |
+| No calendar UI at port 8000 | This port serves REST. Use the [hosted workspace](https://slotpilot-review-5ysi.onrender.com/) or the [web branch](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#run-the-web-workspace). |
+
+## Code map
+
+| Start with | What to follow |
+| --- | --- |
+| [API](slotpilot/api.py) · [MCP tools](slotpilot/tools.py) | Trace one request from its transport to the shared service. |
+| [Scheduling](slotpilot/scheduling.py) · [Availability](slotpilot/availability.py) | Follow the locks, reservation writes and search for open intervals. |
+| [Migrations](db/versions) · [Race tests](tests/test_race.py) | Compare the database constraints with concurrent requests. |
+| [Agent runtime](slotpilot/runtime.py) · [Memory](slotpilot/memory.py) · [Guardrails](slotpilot/guardrails.py) | Inspect tool selection, session recovery and restricted reports. |
+| [Workflow](.github/workflows/slotpilot.yml) · [Evaluation](evaluation) | Compare service tests, the model run and the gateway checks. |
+
+### Engineering records
+
+Read the design in order or jump to the change you are investigating.
+
+- **Storage and interfaces** — [Schema](docs/SlotPilot-Phase1-Report.md) · [MCP and REST parity](docs/SlotPilot-Phase3-Report.md)
+- **Conversation** — [Agent](docs/SlotPilot-Phase4-Report.md) · [State and SQL controls](docs/SlotPilot-Phase5-Report.md) · [Model and approval](docs/SlotPilot-Phase6-Report.md)
+- **Delivery** — [Acceptance](docs/SlotPilot-Phase7-Report.md) · [Gateway](docs/SlotPilot-Phase8-Report.md) · [Release review](docs/Release-review.md)
+
+[Back to top](#slotpilot)
