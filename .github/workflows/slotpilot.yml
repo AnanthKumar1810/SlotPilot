@@ -1,7 +1,7 @@
 name: SlotPilot integration
 on:
   push:
-    branches: [main]
+    branches: [main, reviewer-readiness]
     paths:
       - '.github/workflows/slotpilot.yml'
       - 'compose.yaml'
@@ -77,7 +77,7 @@ jobs:
           curl -fsS http://localhost:11434/api/generate -d '{"model":"qwen2.5:3b","keep_alive":"15m"}'
           docker network create inference-net
           docker network connect --alias host.docker.internal inference-net inference
-          printf "services:\n  agent:\n    networks: [default, inference-net]\nnetworks:\n  inference-net:\n    external: true\n" > compose.override.yaml
+          printf "services:\n  agent:\n    extra_hosts: !reset []\n    networks: [default, inference-net]\nnetworks:\n  inference-net:\n    external: true\n" > compose.override.yaml
           docker compose up --build -d --wait --wait-timeout 150 api mcp agent
           python live_model_check.py | tee live-model.json
       - uses: actions/upload-artifact@v4

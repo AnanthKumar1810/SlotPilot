@@ -69,3 +69,14 @@ def test_ast_rejects_template_drift():
     ]:
         with pytest.raises(ValueError):
             _validate(bad)
+
+
+def test_validation_cache_retains_only_approved_templates():
+    _validate.cache_clear()
+    _validate(_REPORTS["upcoming"])
+    _validate(_REPORTS["upcoming"])
+    assert _validate.cache_info().hits == 1
+    assert _validate.cache_info().maxsize == 8
+    with pytest.raises(ValueError):
+        _validate("DELETE FROM appointments")
+    assert _validate.cache_info().currsize == 1

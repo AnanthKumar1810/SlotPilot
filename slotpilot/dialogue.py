@@ -95,7 +95,16 @@ def resolve(message: str, state: dict, now: datetime) -> str:
 def update(state: dict, message: str, response: dict, now: datetime) -> dict:
     """Only verified appointments or the immediately preceding offer can be referenced."""
     if response.get("status") == "confirm":
-        return dict(state)
+        if not response.get("proposal"):
+            return dict(state)
+        return {
+            **state,
+            "draft": {
+                "proposal": response["proposal"],
+                "target": response.get("target"),
+            },
+            "expires_at": (now + TTL).isoformat(),
+        }
     if response.get("status") == "conflict" and response.get("requested"):
         args = response["requested"]
         title = args["title"]
@@ -109,21 +118,31 @@ def update(state: dict, message: str, response: dict, now: datetime) -> dict:
         return {
             "pending": {
                 "action": action,
+                "member_ids": args.get("member_ids", []),
+                "title": title,
                 "duration_minutes": duration,
                 "slots": response["result"]["slots"][:3],
             },
             "expires_at": (now + TTL).isoformat(),
         }
-    if response.get("status") != "completed":
+    if response.get("status") != "completed" or response.get("left"):
         return {}
     now = now.astimezone(IST)
     expiry = (now + TTL).isoformat()
     result = response.get("result") or {}
+    if "appointments" in result and state.get("active", {}).get("organizer_id"):
+        return {"active": state["active"], "expires_at": state["expires_at"]}
     if response.get("search_window") and result.get("slots"):
         window = response["search_window"]
         return {
             "pending": {
-                "action": "Book Team meeting with " + ", ".join(window["member_ids"]),
+                "member_ids": window["member_ids"],
+                "action": "Book Team meeting"
+                + (
+                    " with " + ", ".join(window["member_ids"])
+                    if window["member_ids"]
+                    else ""
+                ),
                 "duration_minutes": window["duration_minutes"],
                 "slots": result["slots"][:3],
             },

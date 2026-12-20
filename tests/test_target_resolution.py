@@ -54,3 +54,18 @@ def test_explicit_ids_keep_guest_and_meeting_roles_separate():
     assert not grounded(f"Add {guest} to {uid} or {uuid4()}", args, [])
     assert not grounded(f"Add {guest} to it", args | {"appointment_id": guest}, [])
     assert grounded(f"Cancel {uid}", {"appointment_id": uid}, [])
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        "Can you cancel Design Review?",
+        "Move Design Review to Friday at 4 PM",
+        "Could you please call off Design Review?",
+    ],
+)
+def test_title_edits(msg):
+    assert resolves(msg, "Design Review")
+    assert not resolves(msg, "Design Review", duplicate=True)
+    assert not resolves(msg, "Design Review", limit=1)
+    assert not resolves(msg, "Design Review", offset=2)

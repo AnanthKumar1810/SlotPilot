@@ -37,7 +37,7 @@ def _expire(conn, actor, sid, row):
         )
 
 
-def begin(conn, actor, session_id, request_id, message, approval=None):
+def begin(conn, actor, session_id, request_id, message, approval=None, recent=None):
     """Return (session UUID, current state, cached response or None).
 
     Only the exact latest proposal can advance an existing request. A distinct
@@ -101,16 +101,17 @@ def begin(conn, actor, session_id, request_id, message, approval=None):
             (actor, session_id),
         ).fetchone():
             raise Conflict("Session has an active turn")
-        if (
-            not prior
-            and row["last_turn"]
-            and conn.execute(
-                """SELECT 1 FROM chat_turns WHERE actor=%s AND session_id=%s
-               AND turn_no=%s AND response->>'status'='confirm'""",
-                (actor, session_id, row["last_turn"]),
-            ).fetchone()
-        ):
-            row["state"] = {}
+        if not prior:
+            row["state"].pop("approved_target", None)
+        if recent is not None:
+            turns = conn.execute(
+                """SELECT message,response,started_at>clock_timestamp()-interval '10 minutes' AS fresh
+                FROM chat_turns WHERE actor=%s AND session_id=%s AND finished_at IS NOT NULL
+                AND started_at>clock_timestamp()-interval '15 minutes'
+                ORDER BY turn_no DESC LIMIT 6""",
+                (actor, session_id),
+            ).fetchall()
+            recent.extend(reversed(turns))
         turn_no = row["last_turn"] + 1
         conn.execute(
             "UPDATE chat_sessions SET last_turn=%s WHERE actor=%s AND id=%s",

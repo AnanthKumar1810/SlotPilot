@@ -66,3 +66,14 @@ def test_classification_omits_target_but_binding_preserves_it():
     assert uid not in json.dumps(payload)
     assert payload["messages"][-1]["content"] == "cancel the specified appointment"
     assert bind(message, TOOLS, datetime.now(UTC))["arguments"]["appointment_id"] == uid
+
+
+def test_trailing_period():
+    from slotpilot.explicit import bind
+
+    item = bind(
+        "Book Design review tomorrow at 3 PM for 30 minutes.",
+        TOOLS | {"check_availability": {}},
+        datetime.now(UTC),
+    )
+    assert item["arguments"]["title"] == "Design review"

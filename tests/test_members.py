@@ -86,3 +86,15 @@ def test_list_scope_order_pagination_and_cancellation(conn, users):
 def test_page_bounds(conn, users, params):
     with pytest.raises(ValueError):
         list_appointments(conn, users[0], **params)
+
+
+def test_participant_view_and_leave(conn, users):
+    a, b, c = users
+    event = book(conn, a, "Shared", START, END, [b])
+    assert get(conn, b, event["id"], invited=True) == event
+    assert list_appointments(conn, b, invited=True) == [event]
+    with pytest.raises(NotFound):
+        remove_member(conn, c, event["id"], c)
+    assert remove_member(conn, b, event["id"], b)["member_ids"] == []
+    assert list_appointments(conn, b, invited=True) == []
+    assert book(conn, b, "Free", START, END, [])["organizer_id"] == b

@@ -1,14 +1,14 @@
 """Multi-organizer HTTP adapter."""
 
 import os
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from psycopg import OperationalError
+from psycopg import Error
 
 from . import access, guardrails, members
 from . import scheduling as service
@@ -19,11 +19,10 @@ from .schemas import Appointment, Booking, Interval, Member, Options, Window
 
 @asynccontextmanager
 async def lifespan(app):
-    with (
-        connection_pool() as pool,
-        connection_pool(os.getenv("READER_DATABASE_URL")) as reader,
-    ):
-        app.state.reader = reader
+    with ExitStack() as stack:
+        pool = stack.enter_context(connection_pool())
+        url = os.getenv("READER_DATABASE_URL")
+        app.state.reader = stack.enter_context(connection_pool(url)) if url else pool
         app.state.pool = pool
         yield
 
@@ -43,7 +42,7 @@ def actor(
     raise HTTPException(401, "Invalid token", headers={"WWW-Authenticate": "Bearer"})
 
 
-@app.exception_handler(OperationalError)
+@app.exception_handler(Error)
 def unavailable(request, exc):
     return JSONResponse({"detail": "Database unavailable. Retry shortly."}, 503)
 
@@ -65,15 +64,18 @@ def health():
     return {"status": "ok"}
 
 
+@app.head("/ready", include_in_schema=False)
 @app.get("/ready")
 def ready(request: Request):
     with request.app.state.pool.connection() as conn:
         if not conn.execute(
-            "SELECT 1 WHERE to_regclass('public.api_keys') IS NOT NULL AND to_regclass('public.receipts') IS NOT NULL AND to_regclass('public.reservations') IS NOT NULL"
+            "SELECT 1 WHERE to_regclass('public.chat_sessions') IS NOT NULL AND to_regclass('public.api_keys') IS NOT NULL AND to_regclass('public.receipts') IS NOT NULL AND to_regclass('public.reservations') IS NOT NULL"
         ).fetchone():
             raise HTTPException(503, "Setup incomplete")
         if not conn.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone():
             raise HTTPException(503, "No keys provisioned")
+    with request.app.state.reader.connection() as reader:
+        reader.execute("SELECT 1").fetchone()
     return {"status": "ready"}
 
 
@@ -101,12 +103,13 @@ def listing(
         include_cancelled=include_cancelled,
         limit=limit,
         offset=offset,
+        invited=True,
     )
 
 
 @app.get("/appointments/{appointment_id}")
 def get(request: Request, appointment_id: UUID, user: User) -> Appointment:
-    return run(request, service.get, user, appointment_id)
+    return run(request, service.get, user, appointment_id, invited=True)
 
 
 @app.patch("/appointments/{appointment_id}")
@@ -148,10 +151,27 @@ def invite(
     )
 
 
+@app.delete("/appointments/{appointment_id}/members/me")
+def leave(
+    request: Request, appointment_id: UUID, user: User, key: Key = None
+) -> Appointment:
+    return run(
+        request,
+        access.mutate,
+        user,
+        key,
+        members.remove_member,
+        appointment_id=appointment_id,
+        member_id=user,
+    )
+
+
 @app.delete("/appointments/{appointment_id}/members/{member_id}")
 def remove(
     request: Request, appointment_id: UUID, member_id: UUID, user: User, key: Key = None
 ) -> Appointment:
+    if member_id == user:
+        raise HTTPException(404, "Use the self-leave route")
     return run(
         request,
         access.mutate,

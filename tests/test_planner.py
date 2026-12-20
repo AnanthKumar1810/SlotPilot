@@ -94,3 +94,24 @@ def test_invalid_or_unavailable(monkeypatch, reply):
     with pytest.raises(ValueError, match="Model unavailable") as error:
         run()
     assert "session-secret" not in str(error.value)
+
+
+def test_context_is_bounded_and_filtered(monkeypatch):
+    from slotpilot.planner import context_for
+
+    monkeypatch.setenv("SLOTPILOT_DEMO_NAMES", "1")
+    monkeypatch.setenv("AGENT_MODEL_KEY", "privatevalue")
+    turns = [
+        {
+            "message": f"{i} Bearer privatevalue",
+            "response": {
+                "status": "completed",
+                "result": {"token": "hidden", "id": "marker"},
+            },
+        }
+        for i in range(9)
+    ]
+    ctx = context_for({"active": {"id": "x", "secret": "hidden"}}, turns)
+    assert len(ctx["recent"]) == 6 and ctx["recent"][0]["message"].startswith("3 ")
+    assert "privatevalue" not in str(ctx) and "hidden" not in str(ctx)
+    assert ctx["directory"]["rahul"].endswith("2")

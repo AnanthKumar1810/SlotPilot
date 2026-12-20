@@ -42,7 +42,7 @@ def _write(conn):
         raise ValueError("Unknown participant") from exc
 
 
-def get(conn, actor: UUID, appointment_id: UUID) -> dict:
+def get(conn, actor: UUID, appointment_id: UUID, *, invited=False) -> dict:
     row = conn.execute(
         """
         SELECT a.*, ARRAY(
@@ -50,9 +50,10 @@ def get(conn, actor: UUID, appointment_id: UUID) -> dict:
             WHERE appointment_id = a.id AND user_id <> a.organizer_id
             ORDER BY user_id
         ) AS member_ids
-        FROM appointments AS a WHERE a.id = %s AND a.organizer_id = %s
+        FROM appointments AS a WHERE a.id = %s AND (a.organizer_id = %s OR
+        (%s AND EXISTS (SELECT 1 FROM reservations r WHERE r.appointment_id=a.id AND r.user_id=%s)))
         """,
-        (appointment_id, actor),
+        (appointment_id, actor, invited, actor),
     ).fetchone()
     if row is None:
         raise NotFound("Appointment not found")
@@ -106,6 +107,19 @@ def reschedule(
     if end - start > timedelta(days=1):
         raise ValueError("Appointment duration exceeds 24 hours")
     with _write(conn):
+        row = conn.execute(
+            "SELECT starts_at, ends_at FROM appointments WHERE id=%s AND organizer_id=%s FOR UPDATE",
+            (appointment_id, actor),
+        ).fetchone()
+        if not row:
+            raise NotFound("Appointment not found")
+        if (row["starts_at"], row["ends_at"]) == (start, end):
+            raise Conflict("Appointment is already at this time")
+        conn.execute(
+            """SELECT u.id FROM users u JOIN reservations r ON r.user_id=u.id
+            WHERE r.appointment_id=%s ORDER BY u.id FOR NO KEY UPDATE OF u""",
+            (appointment_id,),
+        ).fetchall()
         # The composite FK cascades this change to every reservation.
         result = conn.execute(
             """UPDATE appointments SET starts_at = %s, ends_at = %s

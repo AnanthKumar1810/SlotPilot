@@ -29,7 +29,7 @@ LIMIT = 131072
 
 def bootstrap():
     url = os.environ["DATABASE_URL"]
-    token = os.environ.pop("API_TOKEN")
+    token = os.environ.pop("API_TOKEN", None)
     # A transaction lock on a dedicated connection also serializes rolling starts.
     with psycopg.connect(url, connect_timeout=10) as db:
         db.execute("SET LOCAL lock_timeout='60s'")
@@ -42,6 +42,8 @@ def bootstrap():
                 "Existing directory has no active keys. An administrator must "
                 "issue a new key with python -m slotpilot.issue_key USER_UUID."
             )
+        if not token:
+            raise RuntimeError("API_TOKEN required for initial setup")
         for n, name in enumerate(("organizer", "rahul", "priya"), 1):
             db.execute(
                 "INSERT INTO users(id,email,timezone) VALUES (%s,%s,'Asia/Kolkata')",
@@ -160,7 +162,9 @@ async def proxy(request: Request):
     host = request.headers.get("host", "")
     if port == 8001 and origins:
         expected = {"https://" + host}
-        if host.startswith(("localhost:", "127.0.0.1:")):
+        if host in {"localhost", "127.0.0.1"} or host.startswith(
+            ("localhost:", "127.0.0.1:")
+        ):
             expected.add("http://" + host)
         if len(origins) != 1 or origins[0] not in expected:
             return JSONResponse({"detail": "Invalid origin"}, 403)
@@ -228,7 +232,7 @@ def main():
             Route(
                 "/{path:path}",
                 proxy,
-                methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+                methods=["HEAD", "GET", "POST", "PATCH", "DELETE", "OPTIONS"],
             )
         ],
         lifespan=lifespan,

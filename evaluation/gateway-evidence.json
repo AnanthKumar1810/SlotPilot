@@ -1,6 +1,6 @@
 {
-  "run_id": "81fd5d92c5f648dd8ef972a835cf67d8",
-  "started_utc": "2026-12-20T02:49:32.852813+00:00",
+  "run_id": "b58924f5262e4e1fa08bdd4d91a855cf",
+  "started_utc": "2026-12-20T05:39:28.883005+00:00",
   "checks": [
     "Future booking appears only in upcoming",
     "Same ID moves to cancelled",
@@ -13,32 +13,32 @@
       "concurrency": 1,
       "attempts": 50,
       "errors": 0,
-      "p50_ms": 2.982,
-      "p95_ms": 5.952
+      "p50_ms": 3.309,
+      "p95_ms": 3.843
     },
     {
       "path": "/appointments?limit=10",
       "concurrency": 4,
       "attempts": 50,
       "errors": 0,
-      "p50_ms": 5.764,
-      "p95_ms": 14.182
+      "p50_ms": 7.634,
+      "p95_ms": 11.063
     },
     {
       "path": "/reports/upcoming?limit=10",
       "concurrency": 1,
       "attempts": 50,
       "errors": 0,
-      "p50_ms": 4.048,
-      "p95_ms": 8.026
+      "p50_ms": 3.097,
+      "p95_ms": 3.58
     },
     {
       "path": "/reports/upcoming?limit=10",
       "concurrency": 4,
       "attempts": 50,
       "errors": 0,
-      "p50_ms": 10.04,
-      "p95_ms": 17.025
+      "p50_ms": 6.577,
+      "p95_ms": 9.311
     }
   ],
   "passed": true,

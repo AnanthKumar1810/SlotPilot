@@ -50,9 +50,13 @@ def register(server: FastMCP, execute) -> None:
 
     @server.tool(annotations=READ)
     async def get_appointment(appointment_id: UUID) -> CallToolResult:
-        """Retrieve a meeting you organize, including guest IDs and cancellation state."""
+        """Retrieve a meeting you organize or attend, including guest IDs and cancellation state."""
         return await execute(
-            scheduling.get, write=False, key=None, appointment_id=appointment_id
+            scheduling.get,
+            invited=True,
+            write=False,
+            key=None,
+            appointment_id=appointment_id,
         )
 
     @server.tool(annotations=READ)
@@ -61,9 +65,10 @@ def register(server: FastMCP, execute) -> None:
         limit: Annotated[StrictInt, Field(ge=1, le=100)] = 50,
         offset: Annotated[StrictInt, Field(ge=0, lt=2**63)] = 0,
     ) -> CallToolResult:
-        """List your meetings by start time, excluding cancelled meetings by default."""
+        """List meetings you organize or attend by start time, excluding cancelled meetings by default."""
         return await execute(
             members.list_appointments,
+            invited=True,
             write=False,
             key=None,
             include_cancelled=include_cancelled,
@@ -129,7 +134,7 @@ def register(server: FastMCP, execute) -> None:
         idempotency_key: Key | None = None,
         expected_version: str | None = None,
     ) -> CallToolResult:
-        """Remove one guest and release their slot. The organizer cannot be removed."""
+        """Remove one guest as organizer or leave using your own member ID. The organizer cannot be removed."""
         return await execute(
             members.remove_member,
             write=True,

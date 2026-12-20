@@ -89,14 +89,24 @@ def summarize(result):
     )
 
 
-def grounded(message, args, history):
+def grounded(message, args, history, state=None):
     """Guest IDs must be explicit. Resolve a meeting by one matching title only."""
     text = message.casefold()
     ids = set(re.findall(r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", text))
     guests = list(args.get("member_ids", []))
     if "member_id" in args:
         guests.append(args["member_id"])
-    if any(uid.lower() not in ids for uid in guests):
+    state = state or {}
+    draft = state.get("draft", {}).get("proposal", {}).get("arguments", {})
+    active = state.get("active", {})
+    allowed = set(ids)
+    for fields in [draft, active, state.get("pending", {})]:
+        allowed.update(fields.get("member_ids", []))
+        if fields.get("member_id"):
+            allowed.add(fields["member_id"])
+    if os.getenv("SLOTPILOT_DEMO_NAMES") == "1":
+        allowed.update(reviewer.DEMO.values())
+    if any(uid.lower() not in allowed for uid in guests):
         return False
     target = args.get("appointment_id", "").lower()
     if not target:
@@ -111,15 +121,25 @@ def grounded(message, args, history):
 
     # Only a whole title in a direct request can identify a meeting implicitly.
     # More complex requests need an explicit UUID to avoid inferring intent.
-    command = re.fullmatch(
-        r"(?:please\s+)?(?:get|show|cancel|delete)\s+(.+)", text.strip()
+    text = re.sub(
+        r"^(?:(?:can|could|would) you )?(?:please )?",
+        "",
+        " ".join(text.split()).rstrip(".!?"),
     )
-    if not command:
+    command = re.fullmatch(r"(?:get|show|cancel|delete|call off) (.+)", text)
+    move = re.fullmatch(r"(?:move|reschedule|shift) (.+?) (?:to|for) (.+)", text)
+    if not command and not move:
+        return target == draft.get("appointment_id") and text.startswith(
+            ("actually ", "actually, ", "make it ")
+        )
+    title = (command or move)[1].strip()
+    if title in {"it", "that meeting", "this meeting"}:
+        return target == (draft.get("appointment_id") or active.get("id"))
+    if move and re.search(r"\b(cancel|delete|move|reschedule|book)\b", move[2]):
         return False
-    title = command[1].strip()
     if len(title) >= 2 and title[0] in {"'", '"'} and title[-1] == title[0]:
         title = title[1:-1].strip()
-    elif re.fullmatch(
+    if len(title) < 3 or re.fullmatch(
         r"(?:it|this|that|them|one|all|everything|(?:my |the |this |that |a |an )?"
         r"(?:meetings?|appointments?|events?|one))",
         title.removesuffix("."),
@@ -148,6 +168,9 @@ class Run:
     def __init__(self, request):
         self.request = request
         self.trace = []
+        self.state = {}
+        self.recent = []
+        self.actor = None
         self.pending = False
         self.previous = None
         self.model = bool(
@@ -155,12 +178,16 @@ class Run:
             and os.getenv("AGENT_MODEL_URL", "").strip()
         )
 
+        self.route = (
+            "approval" if request.approval else ("model" if self.model else "local")
+        )
+
     def answer(self, status, message, **extra):
         return {
             "request_id": str(self.request.request_id),
             "status": status,
             "message": message,
-            "planner": "model" if self.model else "local",
+            "planner": self.route,
             "trace": self.trace,
             **extra,
         }
@@ -212,6 +239,8 @@ class Run:
                 datetime.now(ZoneInfo("Asia/Kolkata")),
                 os.getenv("SLOTPILOT_DEMO_NAMES") == "1",
             )
+            if search:
+                self.route = "deterministic"
             if isinstance(search, dict):
                 return self.answer("clarify", search["clarify"])
             if search:
@@ -266,8 +295,17 @@ class Run:
             try:
                 # memory.begin has already matched any approval to the stored turn.
                 decision = self.request.approval or await planner.plan(
-                    self.request.message, tools, history, now
+                    self.request.message,
+                    tools,
+                    history,
+                    now,
+                    context=planner.context_for(self.state, self.recent)
+                    if self.model
+                    else None,
                 )
+                if decision.get("route") == "explicit_routed":
+                    self.route = "explicit_routed"
+                    decision = {k: v for k, v in decision.items() if k != "route"}
             except ValueError:
                 return self.answer(
                     "failed", "Planner unavailable or returned an invalid decision."
@@ -302,7 +340,7 @@ class Run:
                     "Please check the meeting ID, participants and timestamps.",
                 )
             if not self.request.approval and not grounded(
-                self.request.message, args, history
+                self.request.message, args, history, self.state
             ):
                 return self.answer(
                     "clarify", "Please provide the exact meeting and guest UUIDs."
@@ -382,6 +420,18 @@ class Run:
                         return self.answer(
                             "failed", "Could not verify the target.", code=error
                         )
+                    if (
+                        self.actor
+                        and target.get("organizer_id") != self.actor
+                        and not (
+                            name == "remove_member" and args["member_id"] == self.actor
+                        )
+                    ):
+                        return self.answer(
+                            "failed",
+                            "Only the organizer can change this meeting.",
+                            code=404,
+                        )
                     if target.get("cancelled"):
                         return self.answer(
                             "conflict", "The appointment is unavailable."
@@ -424,6 +474,23 @@ class Run:
                     }.get(error, "Tool unavailable."),
                     code=error,
                 )
+            if (
+                name == "remove_member"
+                and self.actor
+                and args.get("member_id") == self.actor
+            ):
+                _, error = await self.invoke(
+                    session,
+                    "get_appointment",
+                    {"appointment_id": args["appointment_id"]},
+                    purpose="verify_departure",
+                )
+                if error != 404 or not verified(name, args, result, result):
+                    return self.unknown()
+                self.pending = False
+                return self.answer(
+                    "completed", "You left the meeting.", result=result, left=True
+                )
             if name in WRITES:
                 current, error = await self.invoke(
                     session,
@@ -436,6 +503,16 @@ class Run:
                 self.pending = False
                 return self.answer(
                     "completed", f"{WRITES[name]} {current['title']}.", result=current
+                )
+            if self.model and name == "suggest_slots":
+                return self.answer(
+                    "completed",
+                    summarize(result),
+                    result=result,
+                    search_window={
+                        "member_ids": args.get("member_ids", []),
+                        "duration_minutes": args.get("duration_minutes", 30),
+                    },
                 )
             history.append({"tool": name, "arguments": args, "result": result})
             if (

@@ -104,7 +104,13 @@ async def turn(c, message, sid=None, expected="completed"):
     elapsed = time.monotonic() - start
     print(f"{message} -> {reply['status']} ({elapsed:.2f}s)")
     require(
-        reply["status"] == expected and reply["planner"] == "model",
+        reply["status"] == expected
+        and reply["planner"]
+        in (
+            {"deterministic"}
+            if message.startswith("Find ")
+            else {"model", "explicit_routed"}
+        ),
         "Unexpected chat result or local mode",
     )
     if sid:

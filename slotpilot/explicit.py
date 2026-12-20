@@ -31,7 +31,7 @@ def bind(message, tools, now):
         # Extract only the requested fields. Runtime still performs a real preflight.
         from .local_plan import _WHEN
 
-        match = _WHEN.fullmatch(message)
+        match = _WHEN.fullmatch(" ".join(message.split()).removesuffix("."))
         if match:
             args = direct["arguments"].copy()
             args.pop("duration_minutes")

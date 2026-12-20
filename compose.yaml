@@ -40,6 +40,7 @@ services:
       api:
         condition: service_healthy
     environment:
+      SLOTPILOT_ALLOWED_HOSTS: ${SLOTPILOT_ALLOWED_HOSTS:-}
       SLOTPILOT_COMPOSE: "1"
       DATABASE_URL: postgresql://slotpilot:${DB_PASSWORD}@db:5432/slotpilot
     command: ["python", "-m", "uvicorn", "slotpilot.mcp_server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
@@ -50,6 +51,7 @@ services:
       timeout: 5s
       retries: 20
   agent:
+    extra_hosts: ["host.docker.internal:host-gateway"]
     build:
       context: .
       target: runtime

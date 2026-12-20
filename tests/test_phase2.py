@@ -162,3 +162,19 @@ def test_window_limits(auth):
     assert c.post(path, headers=a, json=event | over).status_code == 422
     target = path + "/" + c.post(path, headers=a, json=event).json()["id"]
     assert c.patch(target, headers=a, json=window | over).status_code == 422
+
+
+def test_guest_routes(auth, committed):
+    c, (a, b, other) = auth
+    row = c.post(
+        path, headers=a, json=event | {"member_ids": [str(committed[1])]}
+    ).json()
+    root = path + "/" + row["id"]
+    assert c.get(root, headers=b).json() == row
+    assert c.get(path, headers=b).json() == [row]
+    assert c.delete(root + "/members/me", headers=other).status_code == 404
+    assert c.delete(root, headers=b).status_code == 404
+    assert c.delete(root + "/members/me", headers=b).status_code == 200
+    assert c.get(root, headers=b).status_code == 404
+    assert c.post(path, headers=b, json=event).status_code == 201
+    assert c.head("/ready").status_code == 200

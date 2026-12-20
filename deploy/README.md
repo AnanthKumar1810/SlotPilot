@@ -7,7 +7,7 @@ Use the repository root as the Docker build context. The container starts with `
 | Variable | Scope |
 |---|---|
 | DATABASE_URL | Required PostgreSQL URL beginning with postgresql://. The bootstrap connection must own the schema or have migration privileges. Use a direct PostgreSQL endpoint for migrations. |
-| API_TOKEN | Required bootstrap secret. Generate a random 64-character hexadecimal value, store in the hosting secret manager and distribute only to the intended reviewer. |
+| API_TOKEN | Required only on first seed. Optional after provisioning. Generate a random 64-character hexadecimal value, store in the hosting secret manager and distribute only to the intended reviewer. |
 | API_DATABASE_URL | Optional alternative runtime role for the REST and MCP processes. |
 | AGENT_DATABASE_URL | Optional alternative runtime role for the conversation store. |
 | READER_DATABASE_URL | Optional alternative role for read-only reports. |

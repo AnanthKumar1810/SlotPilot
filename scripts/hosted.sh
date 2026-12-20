@@ -10,11 +10,12 @@ read -rp "Trusted HTTPS chat completions URL (full endpoint): " url
 read -rp "Hosted model ID: " model
 read -rsp "Provider API key (hidden): " key
 echo
-[[ $url =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9._/-]+$ && $model =~ ^[a-zA-Z0-9._/:-]+$ && $key =~ ^[a-zA-Z0-9._~+/=-]+$ ]] || { echo "Invalid URL, model or key format"; exit 2; }
+endpoint='^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9._/-]+([?][a-zA-Z0-9._~%+=&/-]+)?$'
+[[ $url =~ $endpoint && $model =~ ^[a-zA-Z0-9._/:-]+$ && $key =~ ^[a-zA-Z0-9._~+/=-]+$ ]] || { echo "Invalid URL, model or key format"; exit 2; }
 tmp=$(mktemp "$HOME/.slotpilot-hosted.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 grep -Ev '^(AGENT_MODEL|AGENT_MODEL_URL|AGENT_MODEL_KEY|AGENT_EXPLICIT_ROUTING|SLOTPILOT_DEMO_NAMES)=' "$file" > "$tmp"
-printf '\nAGENT_MODEL_URL=%s\nAGENT_MODEL=%s\nAGENT_MODEL_KEY=%s\nAGENT_EXPLICIT_ROUTING=1\nSLOTPILOT_DEMO_NAMES=1\n' "$url" "$model" "$key" >> "$tmp"
+printf '\nAGENT_MODEL_URL=%s\nAGENT_MODEL=%s\nAGENT_MODEL_KEY=%s\nAGENT_EXPLICIT_ROUTING=0\nSLOTPILOT_DEMO_NAMES=1\n' "$url" "$model" "$key" >> "$tmp"
 unset key
 docker compose --env-file "$tmp" -f deploy/compose.yaml config -q
 cp -p "$file" "$tmp.backup"

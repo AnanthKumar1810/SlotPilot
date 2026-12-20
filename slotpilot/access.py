@@ -56,12 +56,16 @@ def _apply(conn, actor, operation, params):
         return operation(conn, actor, **params)
     with conn.transaction():
         uid = params["appointment_id"]
+        from .members import remove_member
+
+        leaving = operation is remove_member and params.get("member_id") == actor
         if not conn.execute(
-            "SELECT id FROM appointments WHERE id=%s AND organizer_id=%s FOR UPDATE",
-            (uid, actor),
+            """SELECT id FROM appointments a WHERE id=%s AND (organizer_id=%s OR
+            (%s AND EXISTS(SELECT 1 FROM reservations r WHERE r.appointment_id=a.id AND r.user_id=%s))) FOR UPDATE OF a""",
+            (uid, actor, leaving, actor),
         ).fetchone():
             raise NotFound("Appointment not found")
-        if version(get(conn, actor, uid)) != expected:
+        if version(get(conn, actor, uid, invited=leaving)) != expected:
             raise Conflict("The appointment has changed since review")
         return operation(conn, actor, **params)
 

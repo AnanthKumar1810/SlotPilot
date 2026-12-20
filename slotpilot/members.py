@@ -45,7 +45,22 @@ def add_member(conn, actor: UUID, appointment_id: UUID, member_id: UUID) -> dict
 
 def remove_member(conn, actor: UUID, appointment_id: UUID, member_id: UUID) -> dict:
     with _write(conn):
-        _lock_appointment(conn, actor, appointment_id, member_id)
+        if actor == member_id:
+            row = conn.execute(
+                """SELECT organizer_id,cancelled FROM appointments a
+                WHERE id=%s AND EXISTS (SELECT 1 FROM reservations r WHERE r.appointment_id=a.id AND r.user_id=%s)
+                FOR UPDATE OF a""",
+                (appointment_id, actor),
+            ).fetchone()
+            if not row:
+                raise NotFound("Appointment not found")
+            if row["organizer_id"] == actor:
+                raise ValueError("The organizer cannot leave")
+            if row["cancelled"]:
+                raise Conflict("Cannot leave a cancelled appointment")
+            actor = row["organizer_id"]
+        else:
+            _lock_appointment(conn, actor, appointment_id, member_id)
         removed = conn.execute(
             "DELETE FROM reservations WHERE appointment_id = %s AND user_id = %s",
             (appointment_id, member_id),
@@ -56,7 +71,13 @@ def remove_member(conn, actor: UUID, appointment_id: UUID, member_id: UUID) -> d
 
 
 def list_appointments(
-    conn, actor: UUID, include_cancelled: bool = False, limit: int = 50, offset: int = 0
+    conn,
+    actor: UUID,
+    include_cancelled: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+    *,
+    invited=False,
 ) -> list[dict]:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Limit must be between 1 and 100")
@@ -71,7 +92,8 @@ def list_appointments(
                ORDER BY user_id
            ) AS member_ids
            FROM appointments AS a
-           WHERE a.organizer_id = %s AND (%s OR NOT a.cancelled)
+           WHERE (a.organizer_id = %s OR (%s AND EXISTS
+           (SELECT 1 FROM reservations r WHERE r.appointment_id=a.id AND r.user_id=%s))) AND (%s OR NOT a.cancelled)
            ORDER BY a.starts_at, a.id LIMIT %s OFFSET %s""",
-        (actor, include_cancelled, limit, offset),
+        (actor, invited, actor, include_cancelled, limit, offset),
     ).fetchall()

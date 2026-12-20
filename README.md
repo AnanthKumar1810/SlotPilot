@@ -22,6 +22,54 @@ Try “Find a 45-minute slot with Rahul and Priya tomorrow afternoon, then book 
 on the seeded, model-enabled demo. Review the actual participant IDs and times before approving.
 This pattern uses deterministic matching and MCP availability. It does not measure LLM quality.
 The demo name mapping is opt-in. Use UUIDs for other guests.
+### Local verification and deployment status
+
+Start with `compose.yaml` for local development. The compatibility file
+`docker-compose.yml` includes it. Use `deploy/compose.yaml` for the separate
+public gateway stack. See [.env.example](.env.example) for variable names.
+Set DB_PASSWORD and API_TOKEN to unique random values before starting.
+
+```bash
+docker compose -f compose.yaml up -d --build --wait api mcp agent
+```
+
+Use http://127.0.0.1:8000/docs and http://127.0.0.1:8002/docs on the Docker
+machine. Port 8001 serves MCP clients. Use `docker compose -f compose.yaml ps -a`
+and `docker compose -f compose.yaml logs --tail 60 api mcp agent` if startup fails.
+Never regenerate DB_PASSWORD for an existing database volume.
+
+Invited guests can read their meetings over REST and MCP, including the title
+and guest IDs. To leave use DELETE /appointments/{id}/members/me or the MCP
+remove_member tool with your own UUID. Other edits and reports remain
+organizer-only. The Python read helpers retain owner-only defaults for internal
+calls and expose participant reads via invited=True. A repeated move to the
+current interval returns 409 unless replayed with the original idempotency key.
+
+Model mode sends up to six recent turns and structured scheduling fields to the
+configured provider. Use fictional data only. A draft can be edited for 15 minutes.
+Only the latest proposal can be approved within 10 minutes. A fresh "yes" or
+"avunu" uses the same checks as explicit approval. Responses identify the route
+as local, deterministic, explicit_routed, model or approval. Offline grammar
+can still execute direct commands without confirmation.
+
+Local verification used Python 3.12 and PostgreSQL 16.2. The full suite reported
+`135 passed, 2 warnings in 15.29s`. Ruff passed. Docker Compose 2.39.4 validated
+both configurations without a running Docker daemon. [40 gateway checks](evaluation/release-acceptance.json)
+passed with zero cleanup failures using the local planner. The same checks
+passed with restricted roles. HEAD /ready returned 200 before and after a
+gateway process restart without the bootstrap token.
+
+[Baseline](evaluation/report-baseline.json) and [updated](evaluation/gateway-evidence.json)
+loopback samples each used 50 reads per path and concurrency setting.
+For /reports/upcoming, median latency went from 3.753 to 3.097 ms with one
+client and from 9.178 to 6.577 ms with four. These are single-run observations.
+
+[Conversation harness results](evaluation/scripted-conversation-result.json)
+cover 25 cases using scripted provider responses with a real database, MCP
+and gateway restart. They exercise the test harness and application logic only.
+Hosted-model accuracy, public TLS and Windows startup remain unverified.
+See [the live benchmark procedure](deploy/REVIEW.md#conversation-evaluation-on-an-isolated-gateway).
+
 
 This local build extends the [Phase 1 checkpoint](docs/SlotPilot-Phase1-Report.md). Apply Alembic revision 0004 before starting. The scheduling API now supports multiple organizers, membership and availability. It is intended for a trusted shared demo directory. Anyone with a valid key and a known participant UUID can query common free time and reserve that participant. Invitations do not request consent. Keep the demo private.
 
@@ -66,8 +114,9 @@ After the setup below, run `python -m slotpilot.demo` on the host with project d
 
 | Operation | Behavior |
 |---|---|
-| GET /appointments | Lists meetings you organize, sorted by start then ID. Defaults to active only, limit 50, offset 0. Use include_cancelled=true for history. |
+| GET /appointments | Lists meetings you organize or attend, sorted by start then ID. Defaults to active only, limit 50, offset 0. Use include_cancelled=true for history. |
 | POST /appointments/{id}/members | Send {"member_id":"00000000-0000-0000-0000-000000000002"} to invite Rahul. A busy or duplicate guest returns 409. |
+| DELETE /appointments/{id}/members/me | Leave as a guest. Only an organizer can remove someone else. |
 | DELETE /appointments/{id}/members/{member_id} | Removes a guest and releases their reservation. The organizer cannot be removed. |
 | POST /availability | Takes a JSON body to keep guest lists out of URLs. Returns whole-window availability and the earliest non-overlapping suggestions. |
 
@@ -164,6 +213,6 @@ Try this POST body in Swagger. The guest is Rahul. Priya's UUID ends in 3. The o
 
 ## Verification
 
-112 tests passed locally with `python -m pytest -q tests deploy/test_gateway.py`, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
+At the previous checkpoint, 112 tests passed locally with `python -m pytest -q tests deploy/test_gateway.py`, including 11 MCP protocol tests and 26 Phase 4 cases, with Python 3.12 and PostgreSQL 16.2. Phase 1 coverage remains, with 10 membership/list tests, 4 availability tests and 7 additional HTTP integration tests. The integration suite covers rotation, identity isolation, changed payloads, replay after cancellation, failed writes, 10 concurrent retries, a simultaneous invite and move, and window limits. Run python -m pytest -q after applying migrations on an isolated database whose name ends in _test.
 
 Alembic reversal and fresh upgrade, repeat seeding, Ruff, live Uvicorn CRUD, listing and availability checks passed. Starlette reported a test-client deprecation warning. Docker was tested on Linux CI. Windows execution is unverified. Remaining work includes rate limiting, scoped participant access, receipt retention policy and public deployment. The separate deployment stack uses restricted runtime database roles.

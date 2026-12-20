@@ -17,8 +17,8 @@ bash scripts/hosted.sh
 The first command installs Caddy, PostgreSQL and the gateway. Do not rerun it
 against an existing install. See [upgrades](README.md) instead. The second prompts
 for an HTTPS chat completions endpoint, model ID and hidden key. It requires a
-provider supporting OpenAI-style tools and strict JSON schema responses, sets
-explicit routing, enables Rahul and Priya only for the seeded demo and rebuilds
+provider supporting OpenAI-style tool calls, disables
+explicit routing by default, enables Rahul and Priya only for the seeded demo and rebuilds
 the gateway. The provider gets a 3-second connection timeout, 12-second transport
 timeouts and 15 seconds per planning call. The agent loop has a 45-second deadline.
 The model can still return invalid responses. Verify with the actual provider.
@@ -86,3 +86,29 @@ clarification. In offline mode a separate explicit booking can execute immediate
 After external checks pass, record the verified origin and commit in the README.
 Send the repository URL, REST docs, MCP URL, chat URL and setup steps to the
 assessor. Supply a temporary demo credential privately and rotate it after review.
+
+## Conversation evaluation on an isolated gateway
+
+Use a fresh, dedicated seeded directory with empty organizer, Rahul and Priya
+calendars. The benchmark creates and cancels fixtures and retains audit entries.
+Run it separately from the reviewer probe. Enable SLOTPILOT_DEMO_NAMES=1 and
+use native model routing (AGENT_EXPLICIT_ROUTING=0). Issue a token for Priya
+with the same command as for Rahul above, substituting the UUID ending in 3.
+Keep both keys private. Set BASE_URL, API_TOKEN and PRIYA_TOKEN on the client.
+Supply AGENT_MODEL and AGENT_EXPLICIT_ROUTING on the client as test metadata.
+The evaluator cannot authenticate the server's provider identity.
+
+```powershell
+$env:PRIYA_TOKEN = [System.Net.NetworkCredential]::new("", (Read-Host "Priya key" -AsSecureString)).Password
+& $python evaluation/conversational_eval.py --empty-demo --pause-for-restart --output conversation.json
+Remove-Item Env:PRIYA_TOKEN
+```
+
+Follow the restart procedure above at the prompt. A skipped restart prevents a
+full score. Inspect server logs to confirm the restart and provider calls.
+The test offers two 30-minute slots starting at 14:30 and 15:00 IST. Priya has
+a reservation at 15:30, so extending the second slot requires a new proposal
+at 16:00. The client validates times, title and participants before saying yes.
+It compares active calendar snapshots for unexpected edits. This cannot detect
+transient changes that are undone between reads. Elapsed times include REST
+checks and the manual pause on the restart case.

@@ -63,3 +63,46 @@ class LaunchTests(unittest.TestCase):
             server.return_value.run.side_effect = fail
             with self.assertRaisesRegex(SystemExit, "Service unavailable"):
                 gateway.main()
+
+
+def test_existing_bootstrap_without_token():
+    with (
+        patch.dict(os.environ, {"DATABASE_URL": "unused"}, clear=True),
+        patch.object(gateway.psycopg, "connect") as connect,
+        patch.object(gateway.command, "upgrade"),
+        patch.object(gateway, "provision") as provision,
+    ):
+        connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (
+            1,
+        )
+        gateway.bootstrap()
+        provision.assert_not_called()
+
+
+def test_reject_untrusted_mcp_origin():
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "app": SimpleNamespace(state=SimpleNamespace(children=[])),
+        "path": "/mcp",
+        "headers": [(b"host", b"localhost"), (b"origin", b"https://elsewhere.invalid")],
+    }
+    assert asyncio.run(gateway.proxy(Request(scope))).status_code == 403
+
+
+def test_mcp_host_allowlist_is_explicit():
+    from slotpilot.mcp_server import SchedulingServer
+
+    with patch.dict(
+        os.environ, SLOTPILOT_ALLOWED_HOSTS="demo.example.org, test.example.org:8001"
+    ):
+        assert (
+            "test.example.org:8001"
+            in SchedulingServer().settings.transport_security.allowed_hosts
+        )
+    with (
+        patch.dict(os.environ, SLOTPILOT_ALLOWED_HOSTS="*"),
+        unittest.TestCase().assertRaises(ValueError),
+    ):
+        SchedulingServer()

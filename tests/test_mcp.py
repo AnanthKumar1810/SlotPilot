@@ -248,3 +248,26 @@ async def test_both_reject_implicit_epoch(interfaces):
             assert rest.post("/appointments", json=body).status_code == 422
             assert (await session.call_tool("book_appointment", body)).isError
         assert rest.get("/appointments").json() == []
+
+
+async def test_guest_calendar_and_departure(interfaces):
+    rest, url, tokens, users = interfaces
+    guest = str(users[1])
+    event = rest.post("/appointments", json=EVENT | {"member_ids": [guest]}).json()
+    target = {"appointment_id": event["id"]}
+    async with connect(url, tokens[1]) as session:
+        assert await invoke(session, "get_appointment", **target) == event
+        assert (await invoke(session, "list_appointments"))["appointments"] == [event]
+        for name, args in [
+            ("cancel_appointment", {}),
+            ("reschedule_appointment", {k: EVENT[k] for k in ("starts_at", "ends_at")}),
+        ]:
+            result = await session.call_tool(name, target | args)
+            assert result.isError and result.structuredContent["status"] == 404
+        assert (await invoke(session, "remove_member", member_id=guest, **target))[
+            "member_ids"
+        ] == []
+        assert (await session.call_tool("get_appointment", target)).isError
+        assert (await invoke(session, "book_appointment", **EVENT))[
+            "organizer_id"
+        ] == guest

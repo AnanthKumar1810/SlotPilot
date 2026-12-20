@@ -91,3 +91,25 @@ def test_expired_turn_cannot_overwrite_newer_state(conn, users):
         finish(conn, actor, sid, key, {"stale": True}, {"status": "completed"})
     finish(conn, actor, sid, new, {"good": True}, {"status": "completed"})
     assert session(conn, actor, sid)["state"] == {"good": True}
+
+
+def test_draft_persists_without_implicit_permission(conn, users):
+    actor = users[0]
+    sid, _, _ = begin(conn, actor, None, uuid4(), "Book")
+    rid = conn.execute(
+        "SELECT request_id FROM chat_turns WHERE actor=%s AND session_id=%s",
+        (actor, sid),
+    ).fetchone()["request_id"]
+    proposal = {"tool": "book_appointment", "arguments": {"title": "Review"}}
+    draft = {"proposal": proposal, "target": None}
+    finish(
+        conn,
+        actor,
+        sid,
+        rid,
+        {"draft": draft},
+        {"status": "confirm", "proposal": proposal},
+    )
+    recent = []
+    _, state, _ = begin(conn, actor, sid, uuid4(), "Change title", recent=recent)
+    assert state == {"draft": draft} and recent[-1]["response"]["proposal"] == proposal

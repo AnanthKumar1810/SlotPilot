@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
@@ -48,6 +49,12 @@ class SchedulingServer(FastMCP):
         )
         if os.getenv("SLOTPILOT_COMPOSE") == "1":
             self.settings.transport_security.allowed_hosts.append("mcp:8001")
+        for host in os.getenv("SLOTPILOT_ALLOWED_HOSTS", "").split(","):
+            host = host.strip()
+            if host:
+                if not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", host):
+                    raise ValueError("Use exact MCP hosts without schemes")
+                self.settings.transport_security.allowed_hosts.append(host)
         self.handlers = {}
 
     def add_tool(self, fn, name=None, **kwargs):

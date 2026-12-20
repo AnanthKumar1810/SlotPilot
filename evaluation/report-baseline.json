@@ -1,0 +1,46 @@
+{
+  "run_id": "a1a66de3329c4b6aac49e77ea1727fc6",
+  "started_utc": "2026-12-20T05:35:12.956046+00:00",
+  "checks": [
+    "Future booking appears only in upcoming",
+    "Same ID moves to cancelled",
+    "/reports/upcoming?limit=101 rejected with 422",
+    "/reports/unknown rejected with 422"
+  ],
+  "samples": [
+    {
+      "path": "/appointments?limit=10",
+      "concurrency": 1,
+      "attempts": 50,
+      "errors": 0,
+      "p50_ms": 2.822,
+      "p95_ms": 5.668
+    },
+    {
+      "path": "/appointments?limit=10",
+      "concurrency": 4,
+      "attempts": 50,
+      "errors": 0,
+      "p50_ms": 5.584,
+      "p95_ms": 13.581
+    },
+    {
+      "path": "/reports/upcoming?limit=10",
+      "concurrency": 1,
+      "attempts": 50,
+      "errors": 0,
+      "p50_ms": 3.753,
+      "p95_ms": 4.486
+    },
+    {
+      "path": "/reports/upcoming?limit=10",
+      "concurrency": 4,
+      "attempts": 50,
+      "errors": 0,
+      "p50_ms": 9.178,
+      "p95_ms": 12.666
+    }
+  ],
+  "passed": true,
+  "cleanup": "cancelled"
+}

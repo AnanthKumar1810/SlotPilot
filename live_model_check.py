@@ -76,7 +76,8 @@ def check(client, api, agent, evidence):
             body["approval"] = preview["proposal"]
         answer = client.post(agent + "/agent/chat", json=body).raise_for_status().json()
         require(
-            answer["planner"] == "model",
+            answer["planner"]
+            in ({"approval"} if preview else {"model", "explicit_routed"}),
             "Expected model mode. Check agent configuration.",
         )
         require(answer["request_id"] == request_id, "Request ID mismatch")
@@ -86,6 +87,7 @@ def check(client, api, agent, evidence):
         evidence.setdefault("turns", []).append(
             {
                 "status": answer["status"],
+                "planner": answer["planner"],
                 "trace": [
                     {
                         k: step[k]

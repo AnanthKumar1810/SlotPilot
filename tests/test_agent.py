@@ -334,3 +334,155 @@ def test_locked_version_guard(conn, users):
         appointment_id=uid,
         expected_version=access.version(current),
     )["cancelled"]
+
+
+def test_draft_change_conflict_new_slot_and_yes(clients, monkeypatch):
+    c, rest, users = clients
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    guest = str(users[1])
+    start = "2035-05-01T15:00:00Z"
+    half = "2035-05-01T15:30:00Z"
+    end = "2035-05-01T16:00:00Z"
+    assert (
+        rest.post(
+            "/appointments", json={"title": "Busy", "starts_at": half, "ends_at": end}
+        ).status_code
+        == 201
+    )
+
+    def proposal(title, s, e):
+        return {
+            "tool": "book_appointment",
+            "arguments": {
+                "title": title,
+                "starts_at": s,
+                "ends_at": e,
+                "member_ids": [guest],
+            },
+        }
+
+    plan = AsyncMock(
+        side_effect=[
+            proposal("Review", start, half),
+            proposal("Review", start, end),
+            proposal("Project Discussion", end, "2035-05-01T17:00:00Z"),
+            {"tool": "list_appointments", "arguments": {}},
+        ]
+    )
+    monkeypatch.setattr(planner, "plan", plan)
+    original = ask(c, "Book Review with " + guest)
+    assert original["status"] == "confirm"
+    sid = original["session_id"]
+    conflict = ask(c, "Actually, make it an hour", session_id=sid)
+    context = plan.await_args.kwargs["context"]
+    assert context["draft"]["proposal"] == original["proposal"]
+    assert context["recent"][-1]["status"] == "confirm"
+    assert conflict["status"] == "conflict" and conflict["result"]["slots"]
+    updated = ask(c, "Use the first one. Call it Project Discussion", session_id=sid)
+    assert updated["status"] == "confirm" and plan.await_args.kwargs["context"][
+        "pending"
+    ]["member_ids"] == [guest]
+    assert len(rest.get("/appointments").json()) == 1
+    done = ask(c, "Yes", session_id=sid)
+    assert (
+        done["planner"] == "approval"
+        and done["result"]["title"] == "Project Discussion"
+    )
+    assert done["result"]["member_ids"] == [guest] and plan.await_count == 3
+    ask(c, "List my meetings", session_id=sid)
+    history = c.get("/agent/sessions/" + sid).json()
+    assert history["state"]["active"]["id"] == done["result"]["id"]
+    assert ask(c, "Yes", session_id=sid)["status"] == "clarify"
+    assert len(rest.get("/appointments").json()) == 2
+
+
+def test_stale_yes_and_wrong_verb(clients, monkeypatch):
+    c, rest, _ = clients
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    args = {
+        "title": "Review",
+        "starts_at": "2035-06-01T15:00:00Z",
+        "ends_at": "2035-06-01T16:00:00Z",
+    }
+    monkeypatch.setattr(
+        planner,
+        "plan",
+        AsyncMock(return_value={"tool": "book_appointment", "arguments": args}),
+    )
+    sid = ask(c, BOOK)["session_id"]
+    assert ask(c, "cancel it", session_id=sid)["status"] == "clarify"
+    assert ask(c, "yes", session_id=sid)["status"] == "clarify"
+    sid = ask(c, BOOK)["session_id"]
+    assert rest.post("/appointments", json=args).status_code == 201
+    assert ask(c, "avunu", session_id=sid)["status"] == "conflict"
+    assert len(rest.get("/appointments").json()) == 1
+
+
+def test_deterministic_label(clients, monkeypatch):
+    c, _, _ = clients
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    assert (
+        ask(c, "Find a 45-minute slot with Alex tomorrow afternoon")["planner"]
+        == "deterministic"
+    )
+
+
+def test_yes_rechecks_target(clients, monkeypatch):
+    c, rest, _ = clients
+    event = ask(c, BOOK)
+    uid = event["result"]["id"]
+    sid = event["session_id"]
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    monkeypatch.setattr(
+        planner,
+        "plan",
+        AsyncMock(
+            return_value={
+                "tool": "cancel_appointment",
+                "arguments": {"appointment_id": uid},
+            }
+        ),
+    )
+    assert ask(c, "Cancel it", session_id=sid)["status"] == "confirm"
+    path = "/appointments/" + uid
+    assert (
+        rest.patch(
+            path,
+            json={
+                "starts_at": "2035-06-01T12:00:00Z",
+                "ends_at": "2035-06-01T13:00:00Z",
+            },
+        ).status_code
+        == 200
+    )
+    assert ask(c, "Yes", session_id=sid)["status"] == "conflict"
+    assert not rest.get(path).json()["cancelled"]
+
+
+def test_expired_yes_cannot_execute(clients, monkeypatch, dsn):
+    import psycopg
+
+    c, rest, _ = clients
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    args = {
+        "title": "Review",
+        "starts_at": "2035-06-01T15:00:00Z",
+        "ends_at": "2035-06-01T16:00:00Z",
+    }
+    model = AsyncMock(return_value={"tool": "book_appointment", "arguments": args})
+    monkeypatch.setattr(planner, "plan", model)
+    preview = ask(c, BOOK)
+    assert preview["status"] == "confirm"
+    with psycopg.connect(dsn) as db:
+        db.execute(
+            "UPDATE chat_turns SET started_at=started_at-interval '11 minutes' WHERE request_id=%s",
+            (preview["request_id"],),
+        )
+    assert ask(c, "Yes", session_id=preview["session_id"])["status"] == "clarify"
+    assert model.await_count == 1
+    assert rest.get("/appointments").json() == []

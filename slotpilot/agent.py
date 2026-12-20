@@ -91,6 +91,7 @@ async def chat(body: Chat, request: Request, user: Caller):
     ):
         raise HTTPException(503, "Model configuration incomplete or unavailable")
 
+    recent = []
     sid, state, cached = await to_thread.run_sync(
         db,
         request,
@@ -100,15 +101,62 @@ async def chat(body: Chat, request: Request, user: Caller):
         body.request_id,
         body.message,
         body.approval,
+        recent,
     )
     if cached is not None:
         return cached
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    previous = state.pop("approved_target", None)
+    if state and (
+        "expires_at" not in state or datetime.fromisoformat(state["expires_at"]) <= now
+    ):
+        state = {}
+    draft = state.get("draft", {})
+    last = recent[-1] if recent else {}
+    approval = body.approval
+    text = " ".join(body.message.casefold().split()).removesuffix(".")
+    affirmative = text in {
+        "yes",
+        "yeah",
+        "yep",
+        "confirm",
+        "go ahead",
+        "ok confirm",
+        "avunu",
+        "book it",
+    } or (text == "cancel it" and bool(draft))
+    if model and approval is None and affirmative:
+        proposed = draft.get("proposal")
+        required = {
+            "book it": "book_appointment",
+            "cancel it": "cancel_appointment",
+        }.get(text)
+        response = last.get("response", {})
+        if (
+            proposed
+            and last.get("fresh")
+            and response.get("status") == "confirm"
+            and response.get("proposal") == proposed
+            and response.get("target") == draft.get("target")
+            and (not required or proposed["tool"] == required)
+        ):
+            approval = proposed
+            previous = draft.get("target")
     message = dialogue.resolve(body.message, state, now)
-    run = Run(body.model_copy(update={"message": message}))
-    run.previous = state.pop("approved_target", None)
+    run = Run(body.model_copy(update={"message": message, "approval": approval}))
+    run.previous = previous
+    run.state = state
+    run.recent = recent
+    run.actor = str(actor)
     try:
-        result = await execute(run, auth)
+        if model and affirmative and not approval:
+            run.route = "deterministic"
+            result = run.answer(
+                "clarify",
+                "There is no matching current proposal. Please repeat the requested change.",
+            )
+        else:
+            result = await execute(run, auth)
     except HTTPException as exc:
         result = run.answer("failed", exc.detail, code=exc.status_code)
     result["session_id"] = str(sid)

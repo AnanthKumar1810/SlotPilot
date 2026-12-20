@@ -1,6 +1,7 @@
 """Fixed reports only. No SQL, table names or column names come from the client."""
 
 from contextlib import contextmanager
+from functools import lru_cache
 from types import MappingProxyType
 from uuid import UUID
 
@@ -23,6 +24,7 @@ _REPORTS = MappingProxyType(
 )
 
 
+@lru_cache(maxsize=8)
 def _validate(query: str) -> None:
     """Fail closed if a future template changes scope or adds an operation."""
     try:
