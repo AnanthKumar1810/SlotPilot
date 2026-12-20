@@ -1,5 +1,5 @@
 import { decision } from "./decision.js";
-import { pcmWav } from "./voice.js";
+import { pcmWav, speechIssue } from "./voice.js";
 
 // Both decoders hear the same PCM. Bias only wake and supported meeting
 // phrases. Never use constrained decoding for approvals, times or arbitrary names.
@@ -193,6 +193,8 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         last = "",
         results = [],
         backlog = []; // audio heard while the previous segment is being transcribed
+      const tailFrames = 25; // 800 ms of quiet ends the segment.
+      const maxFrames = 875;
       const emit = (text, final) => {
         if (signal.aborted) return;
         const entry = Object.assign([{ transcript: text }], { isFinal: final });
@@ -211,9 +213,18 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             status("Gnani · Transcribing…");
             const samples = new Float32Array(blocks.length * 512);
             blocks.forEach((b, i) => samples.set(b, i * 512));
+            // Lift quiet speech without clipping. Keep a little leading silence
+            // for short decisions captured just after the mic restarts.
+            let peak = 0;
+            for (const v of samples) peak = Math.max(peak, Math.abs(v));
+            const gain = Math.min(6, 0.65 / Math.max(0.001, peak));
+            if (gain > 1)
+              for (let i = 0; i < samples.length; i++) samples[i] *= gain;
+            const padded = new Float32Array(samples.length + 1600);
+            padded.set(samples, 1600);
             const response = await fetch("/review/voice", {
               method: "POST",
-              body: pcmWav(samples),
+              body: pcmWav(padded),
               headers: {
                 Authorization: "Bearer " + token,
                 "Content-Type": "audio/wav",
@@ -221,21 +232,20 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
               signal: AbortSignal.any([signal, AbortSignal.timeout(26000)]),
               redirect: "error",
             });
-            if (response.status === 422)
-              throw new DOMException("Repeat that phrase", "UnclearSpeech");
-            if (response.status === 429)
-              throw Error(
-                "Voice limit reached. Continue by typing or try later.",
+            if (!response.ok) {
+              const problem = await response.json().catch(() => ({}));
+              const message = speechIssue(response.status, problem?.code);
+              if (response.status === 422 || response.status >= 500)
+                throw new DOMException(message, "UnclearSpeech");
+              throw Error(message);
+            }
+            const result = await response.json();
+            if (typeof result?.text !== "string" || !result.text.trim())
+              throw new DOMException(
+                "I missed that. Please repeat.",
+                "UnclearSpeech",
               );
-            if (response.status === 401 && token.startsWith("guest."))
-              throw Error("Session expired. Reload for a fresh calendar.");
-            if (!response.ok)
-              throw Error(
-                "Speech request failed (" +
-                  response.status +
-                  "). Check live access or try demo mode.",
-              );
-            text = (await response.json()).text;
+            text = result.text.trim();
             // Only strip acoustic variants after local wake verification.
             // Preserve the provider's command, including negations and names.
             if (match) {
@@ -261,12 +271,20 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             status("Wake phrase missed · Tap to wake", 2200);
         } catch (e) {
           if (signal.aborted) return;
-          if (e.name !== "UnclearSpeech") {
+          const temporary = [
+            "TimeoutError",
+            "TypeError",
+            "SyntaxError",
+            "NetworkError",
+          ].includes(e.name);
+          if (!temporary && e.name !== "UnclearSpeech") {
             failure(e.message);
             return;
           }
           status("");
-          this.onunclear();
+          this.onunclear(
+            temporary ? "Connection interrupted. Please repeat." : e.message,
+          );
           // Continue through the normal decoder reset and queued audio replay.
         }
         if (signal.aborted) return;
@@ -320,7 +338,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
               }
               update();
             }
-            if (quiet >= 31 || blocks.length >= 875) {
+            if (quiet >= tailFrames || blocks.length >= maxFrames) {
               done.add(r);
               if (done.size === 2) finish();
             }
@@ -330,7 +348,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
       setup();
       receiver = (frame) => {
         if (signal.aborted) return;
-        if (waiting) {
+        if (waiting || quiet >= tailFrames || blocks.length >= maxFrames) {
           backlog.push(frame);
           if (backlog.length > 875) backlog.shift();
           return;
@@ -339,13 +357,14 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         for (const v of frame) sum += v * v;
         const rms = Math.sqrt(sum / frame.length);
         meter(rms);
-        const voiced = rms > Math.max(0.008, noise * 3);
+        const voiced = rms > Math.max(0.004, noise * 2.7);
         if (!active) {
           if (!voiced) noise = noise * 0.96 + rms * 0.04;
           pre.push(frame);
           if (pre.length > 12) pre.shift();
           loud = voiced ? loud + 1 : 0;
-          if (loud < 3) return;
+          // Suppress sub-128 ms clicks without trimming the beginning of a word.
+          if (loud < 4) return;
           active = true;
           blocks = pre;
           pre = [];
@@ -356,17 +375,17 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           }
           return;
         }
-        if (quiet >= 31 || blocks.length >= 875) return;
+
         blocks.push(frame);
         this.guided.acceptWaveformFloat(frame);
         this.decoder.acceptWaveformFloat(frame);
         quiet = voiced ? 0 : quiet + 1;
-        if (quiet === 31 || blocks.length === 875) {
+        if (quiet === tailFrames || blocks.length === maxFrames) {
           this.guided.retrieveFinalResult();
           this.decoder.retrieveFinalResult();
           const r = this.decoder;
           setTimeout(() => {
-            if (this.decoder === r) finish();
+            if (this.decoder === r && !signal.aborted) finish();
           }, 1500);
         }
       };

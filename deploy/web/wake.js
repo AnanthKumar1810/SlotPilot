@@ -193,12 +193,22 @@ export function handsFree({
   }
   function paint() {
     if (sending || playback) return;
+    bar.classList.toggle(
+      "retry",
+      /repeat|interrupted|unavailable|again/i.test(note),
+    );
     if (note) {
-      label.textContent = note;
+      if (label.textContent !== note) label.textContent = note;
       return;
     }
     if (previewWake && performance.now() >= previewUntil) discard();
-    if (!awake() && !previewWake && (phraseText || interim) && !endTimer)
+    if (
+      !awake() &&
+      !previewWake &&
+      !hearing &&
+      (phraseText || interim) &&
+      !endTimer
+    )
       discard();
     const active = awake() || previewWake;
     bar.classList.toggle("awake", active);
@@ -214,7 +224,9 @@ export function handsFree({
         : phraseText
           ? "Listening · Finishing…"
           : active
-            ? "Listening · " +
+            ? (currentProposal()
+                ? "Say “approve” or “reject” · "
+                : "Listening · ") +
               Math.ceil((deadline - performance.now()) / 1000) +
               "s"
             : "Standby · Say “Hey SlotPilot”";
@@ -323,7 +335,14 @@ export function handsFree({
   }
   async function finish() {
     endTimer = 0;
-    if (!turn || turn.signal.aborted || sending || !phraseText || interim)
+    if (
+      !turn ||
+      turn.signal.aborted ||
+      sending ||
+      !phraseText ||
+      interim ||
+      hearing
+    )
       return;
     if (prompt.value !== phraseText) return stop();
     const current = turn;
@@ -387,13 +406,16 @@ export function handsFree({
       };
       rec.onspeechstart = () => {
         if (mic !== rec) return;
+        clearTimeout(noteTimer);
+        note = "";
         interrupt();
         activity(true);
         if (awake()) {
           extend();
           if (phraseText && !interim) {
+            // Wait for the next segment to finish, even during a slow STT call.
             clearTimeout(endTimer);
-            endTimer = setTimeout(finish, 3000);
+            endTimer = 0;
           }
           if (interim) settle();
           paint();
@@ -435,11 +457,18 @@ export function handsFree({
         preview(echo(tail) ? "" : tail);
         if (!interim) schedule();
       };
-      rec.onunclear = () => {
+      rec.onunclear = (reason) => {
         if (mic !== rec) return;
         // Never promote a local preview or a previous fragment to a decision.
         discard();
-        toast("I couldn't hear that clearly. Please repeat.");
+        clearTimeout(noteTimer);
+        note = reason || "I missed that. Please repeat.";
+        if (awake()) extend();
+        else note += " Say Hey SlotPilot.";
+        noteTimer = setTimeout(() => {
+          note = "";
+          paint();
+        }, 3500);
         paint();
       };
       rec.onerror = ({ error }) => {

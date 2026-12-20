@@ -1237,3 +1237,20 @@ a {
 }
 #voice {width:auto;gap:5px;font-size:13px;padding:0 8px}
 #wake-label {background:none;color:inherit;text-align:left;font:inherit;padding:2px}
+
+#content .voice-start {margin-top:0;display:grid;gap:10px}
+#content .voice-start p {margin:0;font-size:13px}
+.voice-start .primary {width:100%;justify-content:center;min-height:42px}
+.voice-start small {font-size:12px;color:#555970}
+.voice-start .line {margin-top:5px;flex-wrap:wrap;gap:6px}
+.voice-start select {max-width:100%}
+#content #engine-note {font-size:12px}
+#content summary {cursor:pointer;color:#5137be;font-weight:600;margin:12px 0}
+#content audio {max-width:100%}
+#wake-bar.retry {color:#824604;background:#fff4da}
+#wake-label {min-width:0;line-height:1.4}
+#wake-stop {flex-shrink:0;min-height:32px}
+@media (max-width:480px) {
+  #content {padding:14px}
+  #wake-bar:not([hidden]) {padding:5px 6px;gap:5px}
+}

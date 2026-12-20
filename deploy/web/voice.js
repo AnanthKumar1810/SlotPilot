@@ -37,18 +37,33 @@ export function pcmWav(samples) {
   return new Blob([view.buffer], { type: "audio/wav" });
 }
 
+export function speechIssue(status, code) {
+  if (status === 401) return "Session expired. Reconnect to use voice.";
+  if (status === 429)
+    return "Voice limit reached. Type your reply or try later.";
+  if (status === 422 && code === "invalid_clip")
+    return "Recording interrupted. Record again or choose a valid WAV.";
+  if (status === 422) return "I missed that. Please repeat.";
+  if (status === 503 && !code)
+    return "Gnani is unavailable. Choose Browser speech or type.";
+  return "Speech service interrupted. Try again or type.";
+}
+
 export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   modal(
     "Voice input",
-    `<div class="actionbox">
- <strong>Hands-free · “Hey SlotPilot”</strong>
- <p>Wait for Standby, then say “Hey SlotPilot, schedule a meeting with Rahul.” Pause to send. When a proposal appears, say “yes”, “approve it”, “no” or “reject it”. Speak to interrupt. After 20 seconds of silence, say the wake phrase again.</p>
- <label class="line">Recognition <select id="engine" class="outline"><option value="local">${token ? "Gnani · English + Telugu" : "Local · English demo"}</option><option value="browser">Browser speech</option></select></label>
- <p id="engine-note"></p>
- ${token.startsWith("guest.") ? "<p>30 minutes · 30 chat turns · 20 voice inputs · 20 spoken replies</p>" : ""}
+    `<div class="actionbox voice-start">
+ <strong>Hands-free conversation</strong>
+ <p>Say <b>“Hey SlotPilot”</b>, then ask for a meeting. Pause to send. Review the time, then say <b>“approve it”</b> or <b>“reject it”</b>.</p>
  <button id="hands-free" class="primary">Enable hands-free</button>
+ <small>After 20 seconds of silence, say the wake phrase again.</small>
+ <label class="line">Recognition <select id="engine" class="outline"><option value="local">${token ? "Gnani · English + Telugu" : "Local · English demo"}</option><option value="browser">Browser speech</option></select></label>
+ <p id="engine-note" role="status"></p>
+ ${token.startsWith("guest.") ? "<small>Guest session · 30 min · 20 voice inputs · 20 spoken replies</small>" : ""}
  </div>
+ <strong>Dictate and edit</strong>
+ <p>Review your words before sending them.</p>
  <label class="line">Browser language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
  <button id="record" class="outline">Start listening</button>
  <p id="status" role="status"></p>
@@ -75,6 +90,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
   );
   let file, stream, timer, recorder, url;
   function select(clip) {
+    out.value = "";
     if (url) URL.revokeObjectURL(url);
     preview.hidden = true;
     preview.removeAttribute("src");
@@ -91,12 +107,19 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
       (local
         ? !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode
         : !Speech);
-    el("engine-note").textContent = local
-      ? "First use downloads about 47 MB. Wake detection runs locally. " +
-        (token
-          ? "After wake, Gnani transcribes English and Telugu and speaks replies. Gemini receives requests and calendar context. Use fictional data."
-          : "Demo uses sample events and your device’s voice. Connect live for real bookings.")
-      : "Your browser may process speech online, including in standby.";
+    const unavailable = local
+      ? !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode
+      : !Speech;
+    el("engine-note").textContent = unavailable
+      ? local && Speech
+        ? "On-device listening is unavailable. Select Browser speech or type instead."
+        : "This mode is unavailable here. Try another mode or type."
+      : local
+        ? "First use downloads about 47 MB. Wake detection runs locally. " +
+          (token
+            ? "After wake, Gnani transcribes English and Telugu and speaks replies. Gemini receives requests and calendar context. Use fictional data."
+            : "Demo uses sample events and your device’s voice. Connect live for real bookings.")
+        : "Your browser may process speech online, including in standby.";
     el("engine").disabled = busy;
     record.disabled = busy || !Speech;
     capture.disabled = busy || !supported || !token;
@@ -223,7 +246,9 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
       return;
     }
     lock(true);
-    error.textContent = "Transcribing…";
+    out.value = "";
+    error.textContent = "";
+    status.textContent = "Transcribing…";
     try {
       const r = await fetch("/review/voice", {
         method: "POST",
@@ -235,19 +260,16 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
         redirect: "error",
         signal: controller.signal,
       });
-      if (!r.ok)
-        throw Error(
-          r.status === 503
-            ? "Gnani is not configured. Use browser dictation."
-            : r.status === 422
-              ? "No clear speech. Record another clip and try again."
-              : "Could not transcribe. Check your WAV file and connection.",
-        );
+      if (!r.ok) {
+        const problem = await r.json().catch(() => ({}));
+        throw Error(speechIssue(r.status, problem.code));
+      }
       out.value = (await r.json()).text;
       error.textContent = "";
     } catch (e) {
       error.textContent = e.message;
     } finally {
+      status.textContent = "";
       lock(false);
     }
   };

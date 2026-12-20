@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import unicodedata
 import wave
 from getpass import getpass
 from pathlib import Path
@@ -12,6 +13,47 @@ import httpx
 
 class UnclearSpeech(ValueError):
     """The provider returned no usable final transcript."""
+
+
+class SpeechResponseError(ValueError):
+    """Provider protocol error. Reasons never include speech or API keys."""
+
+
+def parse_transcript(response):
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise SpeechResponseError("invalid_json") from exc
+    data = payload
+    if isinstance(data, dict):
+        if data.get("error") or data.get("success") is False:
+            raise SpeechResponseError("provider_error")
+        data = data.get("data", data)
+    if isinstance(data, dict):
+        if data.get("error") or data.get("success") is False:
+            raise SpeechResponseError("provider_error")
+        keys = ("transcript", "text", "transcription")
+        values = [data[k] for k in keys if k in data]
+        if not values:
+            raise SpeechResponseError("missing_transcript_field")
+        data = next((v for v in values if isinstance(v, str) and v.strip()), values[0])
+    if data is None:
+        raise UnclearSpeech("empty_transcript")
+    if not isinstance(data, str):
+        raise SpeechResponseError("invalid_transcript_type")
+    # Indic text can contain join controls. Keep word boundaries when
+    # normalizing invisible separators and whitespace.
+    data = unicodedata.normalize("NFC", data).replace("\u200b", " ").strip("\ufeff")
+    text = " ".join(data.split())
+    if not text:
+        raise UnclearSpeech("empty_transcript")
+    if len(text) > 2000:
+        raise SpeechResponseError("transcript_too_long")
+    if not any(c.isalnum() for c in text):
+        raise UnclearSpeech("no_words")
+    if any(not c.isprintable() and c not in "\u200c\u200d" for c in text):
+        raise SpeechResponseError("unexpected_control")
+    return text
 
 
 def transcribe(client, path, key):
@@ -35,23 +77,7 @@ def transcribe(client, path, key):
     if response.is_success:
         print("Gnani provider HTTP", response.status_code, flush=True)
     response.raise_for_status()
-    try:
-        data = response.json()
-    except ValueError as exc:
-        raise UnclearSpeech("Unreadable speech response.") from exc
-    if isinstance(data, dict):
-        data = data.get("data", data)
-    if isinstance(data, dict):
-        data = data.get("transcript") or data.get("text") or data.get("transcription")
-    text = " ".join(data.split()) if isinstance(data, str) else ""
-    if (
-        not text
-        or len(text) > 2000
-        or not text.isprintable()
-        or not any(c.isalnum() for c in text)
-    ):
-        raise UnclearSpeech("No clear speech detected. Please repeat.")
-    return text
+    return parse_transcript(response)
 
 
 def main():

@@ -14,7 +14,7 @@ from starlette.staticfiles import StaticFiles
 
 from . import guest
 from .timbre import synthesize
-from .voice import UnclearSpeech, transcribe
+from .voice import SpeechResponseError, UnclearSpeech, transcribe
 
 WEB = Path(__file__).parent / "web"
 HEADERS = {
@@ -141,10 +141,18 @@ async def voice(request: Request):
     except (TimeoutError, httpx.HTTPError) as exc:
         print("Gnani transport", type(exc).__name__, flush=True)
         return JSONResponse({}, 502)
-    except UnclearSpeech:
-        print("No usable Gnani transcript", flush=True)
+    except SpeechResponseError as exc:
+        print("Voice response issue", str(exc), len(data), "bytes", flush=True)
+        return JSONResponse(
+            {"code": "speech_response", "detail": "Transcription unavailable."}, 502
+        )
+    except UnclearSpeech as exc:
+        print("Voice unclear", str(exc), len(data), "bytes", flush=True)
         return JSONResponse({"code": "unclear_speech", "detail": "Please repeat."}, 422)
-    except (ValueError, OSError, wave.Error, EOFError, KeyError) as exc:
+    except OSError:
+        print("Voice storage unavailable", flush=True)
+        return JSONResponse({"code": "speech_storage"}, 503)
+    except (ValueError, wave.Error, EOFError, KeyError) as exc:
         print("Voice format issue", type(exc).__name__, flush=True)
         return JSONResponse(
             {"code": "invalid_clip", "detail": "Check your recording."}, 422
