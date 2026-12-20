@@ -112,6 +112,85 @@ async def supervise(app):
         await asyncio.sleep(0.5)
 
 
+async def check_demo(app, token):
+    """Opt-in, read-only calendar probe. Never log tokens or provider responses."""
+    if not token:
+        return
+    stage = "startup"
+    try:
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        async with asyncio.timeout(75):
+            while not app.state.server.started:
+                await asyncio.sleep(0.1)
+            stage = "model configuration"
+            if not (
+                os.getenv("AGENT_MODEL_KEY")
+                and os.getenv("AGENT_MODEL") == "gemini-3.1-flash-lite"
+                and os.getenv("AGENT_MODEL_URL")
+                == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+            ):
+                raise ValueError
+            base = f"http://127.0.0.1:{app.state.server.config.port}"
+            async with httpx.AsyncClient(
+                headers={"Authorization": "Bearer " + token},
+                trust_env=False,
+                follow_redirects=False,
+                timeout=50,
+            ) as client:
+                stage = "REST"
+                (await client.get(base + "/appointments?limit=1")).raise_for_status()
+                stage = "MCP"
+                async with (
+                    streamable_http_client(base + "/mcp", http_client=client) as (
+                        r,
+                        w,
+                        _,
+                    ),
+                    ClientSession(r, w) as session,
+                ):
+                    await session.initialize()
+                    if len((await session.list_tools()).tools) != 9:
+                        raise ValueError
+                    if (
+                        await session.call_tool("list_appointments", {"limit": 1})
+                    ).isError:
+                        raise ValueError
+                print(
+                    "Demo check passed: REST and 9 MCP tools, including list read",
+                    flush=True,
+                )
+                stage = "Gemini chat"
+                reply = (
+                    (
+                        await client.post(
+                            base + "/agent/chat", json={"message": "List my meetings"}
+                        )
+                    )
+                    .raise_for_status()
+                    .json()
+                )
+                if (
+                    reply.get("planner") != "model"
+                    or reply.get("status") != "completed"
+                    or not isinstance(reply.get("result", {}).get("appointments"), list)
+                ):
+                    raise ValueError
+                stage = "chat history"
+                from uuid import UUID
+
+                sid = UUID(reply["session_id"])
+                history = (
+                    await client.get(f"{base}/agent/sessions/{sid}")
+                ).raise_for_status()
+                if history.json()["total"] != 1:
+                    raise ValueError
+                print("Demo check passed: Gemini list and chat history", flush=True)
+    except Exception as exc:  # noqa: BLE001 - suppress sensitive client diagnostics
+        print(f"Demo check failed at {stage} ({type(exc).__name__})", flush=True)
+
+
 @asynccontextmanager
 async def lifespan(app):
     children = []
@@ -140,9 +219,16 @@ async def lifespan(app):
             else:
                 raise RuntimeError("SlotPilot services did not become ready")
             monitor = asyncio.create_task(supervise(app))
+            probe = asyncio.create_task(
+                check_demo(app, getattr(app.state, "probe_token", None))
+            )
+            app.state.probe_token = None
             try:
                 yield
             finally:
+                probe.cancel()
+                with suppress(asyncio.CancelledError):
+                    await probe
                 monitor.cancel()
                 with suppress(asyncio.CancelledError):
                     await monitor
@@ -231,6 +317,9 @@ def main():
     port = int(os.getenv("PORT", "10000"))
     if port in SERVICES or not 0 < port <= 65535:
         raise ValueError("Select a public PORT other than 8000, 8001 and 8002")
+    probe_token = None
+    if os.getenv("SLOTPILOT_VERIFY_DEMO") == "1":
+        probe_token = os.getenv("API_TOKEN")
     bootstrap()
     app = Starlette(
         routes=[
@@ -251,6 +340,8 @@ def main():
         ws="none",
         timeout_graceful_shutdown=5,
     )
+    app.state.probe_token = probe_token
+    del probe_token
     app.state.failure = None
     server = app.state.server = uvicorn.Server(config)
     server.run()
