@@ -1,0 +1,37 @@
+# Use an isolated demo workspace. The free database expires after 30 days.
+databases:
+  - name: slotpilot-demo-db
+    region: singapore
+    plan: free
+    postgresMajorVersion: "16"
+    ipAllowList: []
+
+services:
+  - type: web
+    name: slotpilot-review
+    runtime: docker
+    branch: reviewer-readiness
+    region: singapore
+    plan: free
+    autoDeployTrigger: "off"
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /ready
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: slotpilot-demo-db
+          property: connectionString
+      - key: API_TOKEN
+        generateValue: true
+      - key: DEMO_PRIYA_TOKEN
+        generateValue: true
+      - key: AGENT_MODEL_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+      - key: AGENT_MODEL
+        value: gemini-3.1-flash-lite
+      - key: AGENT_MODEL_KEY
+        sync: false
+      - key: AGENT_EXPLICIT_ROUTING
+        value: "0"
+      - key: SLOTPILOT_DEMO_NAMES
+        value: "1"

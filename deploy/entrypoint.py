@@ -30,6 +30,7 @@ LIMIT = 131072
 def bootstrap():
     url = os.environ["DATABASE_URL"]
     token = os.environ.pop("API_TOKEN", None)
+    secondary = os.environ.pop("DEMO_PRIYA_TOKEN", None)
     # A transaction lock on a dedicated connection also serializes rolling starts.
     with psycopg.connect(url, connect_timeout=10) as db:
         db.execute("SET LOCAL lock_timeout='60s'")
@@ -44,12 +45,16 @@ def bootstrap():
             )
         if not token:
             raise RuntimeError("API_TOKEN required for initial setup")
+        if secondary and secondary == token:
+            raise RuntimeError("Demo users require separate credentials")
         for n, name in enumerate(("organizer", "rahul", "priya"), 1):
             db.execute(
                 "INSERT INTO users(id,email,timezone) VALUES (%s,%s,'Asia/Kolkata')",
                 (f"00000000-0000-0000-0000-00000000000{n}", f"{name}@example.org"),
             )
         provision(db, "00000000-0000-0000-0000-000000000001", token)
+        if secondary:
+            provision(db, "00000000-0000-0000-0000-000000000003", secondary)
 
 
 def start(port, target):

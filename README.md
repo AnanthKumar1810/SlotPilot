@@ -7,6 +7,7 @@ A public host has not yet been verified for this build. The **gateway** exposes
 `/docs` (REST), `/mcp` (Streamable HTTP), `/agent/chat` and `/ready`.
 For local Docker Desktop setup see [Windows](#run-on-windows-11-with-docker-desktop).
 For hosted inference and two-account testing see [the release checklist](deploy/REVIEW.md).
+For a temporary [Render deployment with Gemini and optional voice input](deploy/RENDER.md), use the reviewer-readiness branch.
 
 Run these from a Bash terminal with BASE_URL set to the gateway origin and API_TOKEN set privately.
 

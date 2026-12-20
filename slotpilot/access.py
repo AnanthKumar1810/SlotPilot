@@ -13,8 +13,11 @@ from .schemas import Appointment
 
 
 def provision(conn, user_id, token):
-    if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token):
-        raise ValueError("Use a random URL-safe token of 32 to 256 characters")
+    # Render-generated secrets are 32 random bytes in padded standard Base64.
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}|[A-Za-z0-9+/]{43}=", token):
+        raise ValueError(
+            "Use a random URL-safe token of 32 to 256 characters or a Base64-encoded 32-byte secret"
+        )
     conn.execute(
         """INSERT INTO api_keys(user_id,digest) VALUES (%s,%s)
         ON CONFLICT(user_id) DO UPDATE SET digest=excluded.digest""",

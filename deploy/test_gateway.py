@@ -106,3 +106,73 @@ def test_mcp_host_allowlist_is_explicit():
         unittest.TestCase().assertRaises(ValueError),
     ):
         SchedulingServer()
+
+
+def test_render_demo_bootstrap_keys():
+    from base64 import b64encode
+
+    first = b64encode(b"\xfb" * 32).decode()
+    second = b64encode(b"\xff" * 32).decode()
+    with (
+        patch.dict(
+            os.environ,
+            {"DATABASE_URL": "unused", "API_TOKEN": first, "DEMO_PRIYA_TOKEN": second},
+            clear=True,
+        ),
+        patch.object(gateway.psycopg, "connect") as connect,
+        patch.object(gateway.command, "upgrade"),
+    ):
+        db = connect.return_value.__enter__.return_value
+        db.execute.return_value.fetchone.side_effect = [None, None]
+        gateway.bootstrap()
+        keys = [
+            c for c in db.execute.call_args_list if "INSERT INTO api_keys" in c.args[0]
+        ]
+        assert [k.args[1][0][-1] for k in keys] == ["1", "3"]
+        assert keys[0].args[1][1] != keys[1].args[1][1]
+        assert "DEMO_PRIYA_TOKEN" not in os.environ
+        assert "API_TOKEN" not in os.environ
+
+
+def test_voice_review_before_sending(tmp_path, monkeypatch):
+    import sys
+    import wave
+
+    import httpx
+
+    from deploy import voice
+
+    clip = tmp_path / "demo.wav"
+    with wave.open(str(clip), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(3200))
+    monkeypatch.setattr(sys, "argv", ["voice", str(clip)])
+    monkeypatch.setenv("GNANI_API_KEY", "speech-only")
+    monkeypatch.setenv("API_TOKEN", "calendar-only")
+    monkeypatch.setenv("BASE_URL", "https://calendar.example.org")
+    calls = []
+
+    def request(client, url, **kwargs):
+        calls.append(str(url))
+        if str(url) == "https://api.vachana.ai/stt/v3":
+            assert kwargs["headers"] == {"X-API-Key-ID": "speech-only"}
+            assert kwargs["data"]["format"] == "transliterate"
+            reply = {"transcript": "Rahul tho repu afternoon meeting schedule cheyyi."}
+        else:
+            assert str(url) == "https://calendar.example.org/agent/chat"
+            assert kwargs["headers"] == {"Authorization": "Bearer calendar-only"}
+            assert set(kwargs["json"]) == {"message"}
+            reply = {
+                "message": "How long?",
+                "status": "clarify",
+                "session_id": "synthetic",
+            }
+        return httpx.Response(200, json=reply, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.Client, "post", request)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    voice.main()
+    assert len(calls) == 1
+    monkeypatch.setattr("builtins.input", lambda _: "SEND")
+    voice.main()
+    assert len(calls) == 3
