@@ -486,3 +486,146 @@ def test_expired_yes_cannot_execute(clients, monkeypatch, dsn):
     assert ask(c, "Yes", session_id=preview["session_id"])["status"] == "clarify"
     assert model.await_count == 1
     assert rest.get("/appointments").json() == []
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Show Design review",
+        "Move Design review to Friday at 4 PM",
+        "Don't cancel {uid}",
+        "List my meetings",
+    ],
+)
+def test_model_cannot_substitute_cancellation(clients, monkeypatch, prompt):
+    c, rest, _ = clients
+    uid = ask(c, BOOK)["result"]["id"]
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    monkeypatch.setattr(
+        planner,
+        "plan",
+        AsyncMock(
+            side_effect=[
+                {"tool": "list_appointments", "arguments": {}},
+                {"tool": "cancel_appointment", "arguments": {"appointment_id": uid}},
+            ]
+        ),
+    )
+    reply = ask(c, prompt.format(uid=uid))
+    assert reply["status"] in {"completed", "clarify"}
+    assert "proposal" not in reply
+    assert ask(c, "yes", session_id=reply["session_id"])["status"] == "clarify"
+    assert not rest.get("/appointments/" + uid).json()["cancelled"]
+
+
+def test_title_edit_uses_verified_calendar_and_preserves_duration(clients, monkeypatch):
+    c, rest, _ = clients
+    item = ask(c, BOOK)["result"]
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    reply = ask(c, "Could you move Design review to tomorrow at 6 pm?")
+    assert reply["status"] == "confirm" and reply["planner"] == "deterministic"
+    assert reply["proposal"]["arguments"]["appointment_id"] == item["id"]
+    assert "18:30" in reply["message"] and "Reschedule" in reply["message"]
+    assert rest.get("/appointments").json() == [item]
+    moved = ask(c, "Yes", session_id=reply["session_id"])
+    assert moved["status"] == "completed"
+    assert moved["result"]["starts_at"] != item["starts_at"]
+    second = ask(c, "Can you cancel Design review?")
+    assert second["proposal"]["arguments"]["appointment_id"] == item["id"]
+    assert "Cancel" in second["message"]
+    assert ask(c, "avunu", session_id=second["session_id"])["result"]["cancelled"]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Arrange a call with Priya and Rahul",
+        "Schedule an appointment",
+        "Shift it to the third slot",
+    ],
+)
+def test_incomplete_first_turn_needs_details(clients, monkeypatch, prompt):
+    c, rest, _ = clients
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    reply = ask(c, prompt)
+    assert reply["status"] == "clarify" and reply["planner"] == "deterministic"
+    assert "proposal" not in reply and "result" not in reply
+    assert rest.get("/appointments").json() == []
+
+
+def test_duplicate_title_never_generates_approval(clients, monkeypatch):
+    c, rest, _ = clients
+    for time in ("3 PM", "5 PM"):
+        assert ask(c, BOOK.replace("3 PM", time))["status"] == "completed"
+    before = rest.get("/appointments").json()
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    reply = ask(c, "Cancel Design review")
+    assert reply["status"] == "clarify" and "proposal" not in reply
+    assert ask(c, "Yes", session_id=reply["session_id"])["status"] == "clarify"
+    assert rest.get("/appointments").json() == before
+
+
+@pytest.mark.parametrize("intent", ["book_appointment", "clarify"])
+def test_window_duration_guest_and_approval(clients, monkeypatch, intent):
+    import json
+
+    import httpx
+
+    from slotpilot import reviewer
+
+    c, rest, users = clients
+    directory = {"rahul": str(users[1]), "priya": str(users[2])}
+    monkeypatch.setattr(reviewer, "DEMO", directory)
+    monkeypatch.setenv("SLOTPILOT_DEMO_NAMES", "1")
+    monkeypatch.setenv("AGENT_MODEL", "stub")
+    monkeypatch.setenv("AGENT_MODEL_URL", "https://model.invalid")
+    original_post = httpx.AsyncClient.post
+
+    async def classify(self, url, **kwargs):
+        if str(url).startswith("https://model.invalid"):
+            assert "tools" not in kwargs["json"]
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={
+                    "choices": [{"message": {"content": json.dumps({"tool": intent})}}]
+                },
+            )
+        return await original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", classify)
+    first = ask(c, "Priya tho repu morning call book cheyi.")
+    assert first["status"] == "clarify" and "long" in first["message"]
+    assert len(first["trace"]) == 1
+    sid = first["session_id"]
+    offer = ask(c, "45 minutes. Rahul ni add cheyyi.", session_id=sid)
+    assert offer["status"] == "completed"
+    assert offer["search_window"]["duration_minutes"] == 45
+    preview = ask(c, "First one.", session_id=sid)
+    assert preview["status"] == "confirm"
+    assert set(preview["proposal"]["arguments"]["member_ids"]) == set(
+        directory.values()
+    )
+    assert rest.get("/appointments").json() == []
+    done = ask(c, "Avunu", session_id=sid)
+    assert done["status"] == "completed"
+    assert rest.get("/appointments").json() == [done["result"]]
+
+
+def test_missing_or_unrecognized_window_details_do_not_trigger_search():
+    from datetime import UTC, datetime
+
+    from slotpilot import window
+
+    now = datetime(2030, 5, 2, tzinfo=UTC)
+    prompt = "Schedule a meeting with Alex tomorrow afternoon"
+    assert "clarify" in window.incomplete(prompt, now, {})
+    waiting = window.incomplete(prompt, now, {"alex": str(uuid4())})
+    context = {"awaiting_duration": waiting}
+    for message in ["0 minutes", "25 hours", "30 minutes and add Unknown", "yes"]:
+        assert "clarify" in window.followup(message, context, {}, now)
+    assert window.followup("30 minutes", {}, {}, now) is None

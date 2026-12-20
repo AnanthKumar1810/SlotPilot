@@ -94,6 +94,11 @@ def resolve(message: str, state: dict, now: datetime) -> str:
 
 def update(state: dict, message: str, response: dict, now: datetime) -> dict:
     """Only verified appointments or the immediately preceding offer can be referenced."""
+    if response.get("status") == "clarify" and response.get("awaiting_duration"):
+        return {
+            "awaiting_duration": response["awaiting_duration"],
+            "expires_at": (now + TTL).isoformat(),
+        }
     if response.get("status") == "confirm":
         if not response.get("proposal"):
             return dict(state)

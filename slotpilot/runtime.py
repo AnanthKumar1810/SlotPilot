@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from . import access, planner, reviewer
+from . import access, explicit, planner, reviewer
 from .schemas import Appointment, Interval
 
 WRITES = {
@@ -22,6 +22,48 @@ WRITES = {
 }
 READS = {"get_appointment", "list_appointments", "check_availability", "suggest_slots"}
 MAX_STEPS = 5
+
+
+def contradicts_request(message, name):
+    """Veto obvious intent mismatches before presenting a model-selected write."""
+    text = " ".join(message.casefold().replace("’", "'").split())
+    text = re.sub(r"^(?:(?:can|could|would) you |please )+", "", text)
+    if explicit.negated_write(text):
+        return True
+    if re.match(r"^(?:show|list|get|display|read|look up|check|what|when|who)\b", text):
+        return True
+    expected = {
+        "cancel_appointment": r"(?:cancel|delete|call off)",
+        "reschedule_appointment": r"(?:move|reschedule|shift)",
+        "book_appointment": r"(?:book|schedule|create)",
+        "add_member": r"(?:add|invite)",
+        "remove_member": r"remove",
+    }
+    return any(
+        tool != name and re.match(verb + r"\b", text) for tool, verb in expected.items()
+    )
+
+
+def preview_message(name, args, target):
+    """Display the actual operation, even if a client only renders message."""
+    action = {
+        "book_appointment": "Book",
+        "cancel_appointment": "Cancel",
+        "reschedule_appointment": "Reschedule",
+        "remove_member": "Remove guest",
+        "add_member": "Add guest",
+    }[name]
+    title = json.dumps((target or args).get("title", ""), ensure_ascii=False)
+    when = args if "starts_at" in args else target or {}
+    guests = (
+        args.get("member_ids", [])
+        if name == "book_appointment"
+        else [args["member_id"]]
+        if "member_id" in args
+        else []
+    )
+    people = " Guest IDs: " + ", ".join(guests) + "." if guests else ""
+    return f"{action} {title} ({when.get('starts_at')} to {when.get('ends_at')})?{people} Review before confirming."
 
 
 def approved_tool(tool):
@@ -284,7 +326,7 @@ class Run:
                 }
                 return self.answer(
                     "confirm",
-                    "Review the selected time and guest IDs before approving.",
+                    preview_message("book_appointment", proposal["arguments"], None),
                     proposal=proposal,
                     result=result,
                 )
@@ -303,14 +345,20 @@ class Run:
                     if self.model
                     else None,
                 )
-                if decision.get("route") == "explicit_routed":
-                    self.route = "explicit_routed"
+                if decision.get("route") in {"explicit_routed", "deterministic"}:
+                    self.route = decision["route"]
                     decision = {k: v for k, v in decision.items() if k != "route"}
             except ValueError:
                 return self.answer(
                     "failed", "Planner unavailable or returned an invalid decision."
                 )
             if decision.get("clarify"):
+                if decision.get("awaiting_duration"):
+                    return self.answer(
+                        "clarify",
+                        decision["clarify"],
+                        awaiting_duration=decision["awaiting_duration"],
+                    )
                 return self.answer("clarify", decision["clarify"])
             if decision.get("finish") and history:
                 result = history[-1]["result"]
@@ -338,6 +386,16 @@ class Run:
                 return self.answer(
                     "clarify",
                     "Please check the meeting ID, participants and timestamps.",
+                )
+            if (
+                self.model
+                and not self.request.approval
+                and name in WRITES
+                and contradicts_request(self.request.message, name)
+            ):
+                return self.answer(
+                    "clarify",
+                    "The suggested action conflicts with your request. No changes made. Which action do you want?",
                 )
             if not self.request.approval and not grounded(
                 self.request.message, args, history, self.state
@@ -405,7 +463,13 @@ class Run:
                             )
                         return self.answer(
                             "conflict",
-                            "The requested time was taken. Choose a free slot.",
+                            (
+                                "The requested time was taken. Use the first alternative at "
+                                + slots["slots"][0]["starts_at"]
+                                + "?"
+                            )
+                            if slots["slots"]
+                            else "No free slots. Choose another time.",
                             result=slots,
                             requested=args,
                         )
@@ -445,7 +509,7 @@ class Run:
                 if self.model and self.request.approval != decision:
                     return self.answer(
                         "confirm",
-                        "Review the proposed action before approving it.",
+                        preview_message(name, args, self.previous),
                         proposal=decision,
                         target=self.previous,
                     )

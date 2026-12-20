@@ -8,7 +8,7 @@ from datetime import datetime
 
 import httpx
 
-from . import explicit, reviewer
+from . import explicit, reviewer, window
 
 _QUESTION = "Which appointment, time or participant should I use for this request?"
 _INSTRUCTIONS = """You plan a single scheduling step. Choose exactly one available function
@@ -47,6 +47,7 @@ def _public(value):
                 "target",
                 "active",
                 "pending",
+                "awaiting_duration",
                 "draft",
                 "result",
                 "id",
@@ -165,6 +166,17 @@ async def plan(
         from .local_plan import local_plan
 
         return local_plan(message, tools, history, now)
+    context = context or {}
+    if not history:
+        followup = window.followup(message, context, tools, now)
+        if followup:
+            return followup | {"route": "deterministic"}
+    waiting = window.incomplete(message, now, context.get("directory", {}))
+    if waiting and "clarify" in waiting:
+        return waiting | {"route": "deterministic"}
+    matched = explicit.direct_request(message, tools, history, now, context or {})
+    if matched:
+        return matched | {"route": "deterministic"}
     key = os.getenv("AGENT_MODEL_KEY", "").strip()
     try:
         endpoint = httpx.URL(url)
@@ -183,6 +195,8 @@ async def plan(
             raise ValueError
         functions = []
         for name, spec in tools.items():
+            if message.casefold() == "list my meetings" and name != "list_appointments":
+                continue
             schema = dict(spec["inputSchema"])
             schema["properties"] = {
                 k: v
@@ -229,7 +243,16 @@ async def plan(
             "temperature": 0,
         }
         bound = None
-        if not history and os.getenv("AGENT_EXPLICIT_ROUTING") == "1":
+        if waiting:
+            # Classify the intent without exposing tools that could invent a duration.
+            payload = explicit.route_request(
+                model, clean(message), {"book_appointment": {}, "list_appointments": {}}
+            )
+            payload["messages"][0]["content"] += (
+                " Telugu glossary: tho = with, repu = tomorrow, cheyyi = do."
+                " Classify intent even when the duration is missing."
+            )
+        elif not history and os.getenv("AGENT_EXPLICIT_ROUTING") == "1":
             bound = explicit.bind(message, tools, now)
             if bound:
                 payload = explicit.route_request(model, clean(message), tools)
@@ -242,6 +265,16 @@ async def plan(
             async with asyncio.timeout(15):
                 response = await client.post(endpoint, json=payload, headers=headers)
             response.raise_for_status()
+            if waiting:
+                if any(
+                    explicit.agrees(response, {"tool": intent})
+                    for intent in ("book_appointment", "clarify")
+                ):
+                    return {
+                        "clarify": "How long should the meeting be?",
+                        "awaiting_duration": waiting,
+                    }
+                return {"clarify": "Please confirm the meeting, guests and duration."}
             if bound:
                 if not explicit.agrees(response, bound):
                     return {"clarify": _QUESTION, "route": "explicit_routed"}

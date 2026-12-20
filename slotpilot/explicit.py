@@ -102,3 +102,82 @@ def agrees(response, bound):
     return not reply.get("tool_calls") and json.loads(reply["content"]) == {
         "tool": bound["tool"]
     }
+
+
+def negated_write(text):
+    return bool(
+        re.search(
+            r"\b(?:don't|do not|never|not to|shouldn't|mustn't|no need to) (?:cancel|delete|call off|move|shift|reschedule|invite|add|remove|book|schedule|create)\b",
+            text.casefold().replace("’", "'"),
+        )
+    )
+
+
+def direct_request(message, tools, history, now, context):
+    """Clarify incomplete first turns and bind title edits to a single MCP page."""
+    from .dialogue import DAYS, MOVE, _move
+    from .local_plan import _ID
+
+    text = " ".join(message.casefold().split()).rstrip(".?!")
+    text = re.sub(r"^(?:(?:can|could|would) you )?(?:please )?", "", text)
+    if negated_write(text):
+        return {"clarify": "No changes made. What would you like to do instead?"}
+    if not history and not any(
+        context.get(k) for k in ("recent", "draft", "pending", "active")
+    ):
+        if re.fullmatch(
+            r"(?:book|schedule|arrange|create)(?: (?:a |an )?(?:meeting|appointment|call))?"
+            r"(?: with [a-z'-]+(?: and [a-z'-]+)*)?",
+            text,
+        ):
+            return {"clarify": "Which date, time window and duration should I use?"}
+        if re.fullmatch(
+            r"(?:book|cancel|move|shift|reschedule) (?:it|that meeting|this meeting)"
+            r"(?: to (?:the )?(?:first|second|third) (?:one|slot))?",
+            text,
+        ):
+            return {"clarify": "Which meeting or available time do you mean?"}
+    cancel = re.fullmatch(r"(?:cancel|delete|call off) (.+)", text)
+    move = re.fullmatch(r"(?:move|shift|reschedule) (.+?) (?:to|for) (.+)", text)
+    if not (move or cancel) or re.search(_ID, text):
+        return None
+    title = (cancel or move)[1].strip()
+    if title.startswith(('"', "'")) and title[-1] == title[0]:
+        title = title[1:-1].strip()
+    if title in {"it", "this meeting", "that meeting"}:
+        return None
+    if move:
+        timing = MOVE.fullmatch("move it to " + move[2])
+        if not timing or (
+            timing[1] not in (*DAYS, "today", "tomorrow")
+            and not re.fullmatch(r"\d{4}-\d\d-\d\d", timing[1])
+        ):
+            return None
+    if not history:
+        if "list_appointments" not in tools:
+            return None
+        return {"tool": "list_appointments", "arguments": {"limit": 100}}
+    page = history[-1]
+    if page["tool"] != "list_appointments":
+        return None
+    rows = page["result"]["appointments"]
+    opts = page["arguments"]
+    matches = [
+        row
+        for row in rows
+        if not row["cancelled"] and row["title"].strip().casefold() == title
+    ]
+    if opts.get("offset") or len(rows) >= opts.get("limit", 50) or len(matches) != 1:
+        return {
+            "clarify": "I need a unique active meeting. Which appointment ID should I use?"
+        }
+    row = matches[0]
+    if cancel:
+        return {
+            "tool": "cancel_appointment",
+            "arguments": {"appointment_id": row["id"]},
+        }
+    try:
+        return local_plan(_move(timing, row, now), tools, [], now)
+    except (ValueError, OverflowError):
+        return {"clarify": "What date, time and duration should I use?"}

@@ -1,0 +1,211 @@
+{
+  "started_utc": "2026-12-20T06:13:25.802381+00:00",
+  "run_id": "56a436dd180b444f92d321d4f4f51f82",
+  "planner": "local",
+  "passed": 40,
+  "attempted": 40,
+  "failure": null,
+  "cleanup_failures": 0,
+  "checks": [
+    {
+      "name": "REST readiness",
+      "passed": true,
+      "elapsed_ms": 7.05
+    },
+    {
+      "name": "Seeded participants share a free demo window",
+      "passed": true,
+      "elapsed_ms": 5.81
+    },
+    {
+      "name": "REST rejects invalid credentials",
+      "passed": true,
+      "elapsed_ms": 2.53
+    },
+    {
+      "name": "REST rejects unknown meeting IDs",
+      "passed": true,
+      "elapsed_ms": 3.23
+    },
+    {
+      "name": "REST rejects blank title",
+      "passed": true,
+      "elapsed_ms": 2.9
+    },
+    {
+      "name": "REST rejects missing offset",
+      "passed": true,
+      "elapsed_ms": 2.58
+    },
+    {
+      "name": "REST rejects numeric epoch",
+      "passed": true,
+      "elapsed_ms": 2.87
+    },
+    {
+      "name": "REST rejects zero duration",
+      "passed": true,
+      "elapsed_ms": 2.69
+    },
+    {
+      "name": "REST rejects negative duration",
+      "passed": true,
+      "elapsed_ms": 2.87
+    },
+    {
+      "name": "REST rejects overlong meeting",
+      "passed": true,
+      "elapsed_ms": 2.88
+    },
+    {
+      "name": "REST rejects duplicate guests",
+      "passed": true,
+      "elapsed_ms": 2.73
+    },
+    {
+      "name": "REST rejects unknown guest",
+      "passed": true,
+      "elapsed_ms": 4.5
+    },
+    {
+      "name": "REST rejects forged organizer",
+      "passed": true,
+      "elapsed_ms": 2.47
+    },
+    {
+      "name": "Availability rejects boolean duration",
+      "passed": true,
+      "elapsed_ms": 2.35
+    },
+    {
+      "name": "Availability rejects windows over 31 days",
+      "passed": true,
+      "elapsed_ms": 2.73
+    },
+    {
+      "name": "Discover all nine scheduling tools",
+      "passed": true,
+      "elapsed_ms": 8.02
+    },
+    {
+      "name": "REST booking reserves guest and organizer",
+      "passed": true,
+      "elapsed_ms": 7.13
+    },
+    {
+      "name": "MCP read equals REST booking",
+      "passed": true,
+      "elapsed_ms": 5.5
+    },
+    {
+      "name": "MCP replays a REST write with equivalent UTC timestamps",
+      "passed": true,
+      "elapsed_ms": 4.86
+    },
+    {
+      "name": "Changed payload conflicts on reused key",
+      "passed": true,
+      "elapsed_ms": 4.34
+    },
+    {
+      "name": "Overlapping appointment conflicts on fresh request",
+      "passed": true,
+      "elapsed_ms": 4.12
+    },
+    {
+      "name": "Adjacent booking starts at prior end",
+      "passed": true,
+      "elapsed_ms": 6.03
+    },
+    {
+      "name": "Failed move preserves original meeting",
+      "passed": true,
+      "elapsed_ms": 8.61
+    },
+    {
+      "name": "MCP guest addition visible through REST",
+      "passed": true,
+      "elapsed_ms": 8.17
+    },
+    {
+      "name": "Duplicate guest rejected",
+      "passed": true,
+      "elapsed_ms": 3.78
+    },
+    {
+      "name": "MCP removal releases guest",
+      "passed": true,
+      "elapsed_ms": 8.45
+    },
+    {
+      "name": "MCP move visible through REST",
+      "passed": true,
+      "elapsed_ms": 10.87
+    },
+    {
+      "name": "Availability returns only free subintervals",
+      "passed": true,
+      "elapsed_ms": 9.29
+    },
+    {
+      "name": "Slot suggestion parity",
+      "passed": true,
+      "elapsed_ms": 4.6
+    },
+    {
+      "name": "MCP list and REST list agree",
+      "passed": true,
+      "elapsed_ms": 8.07
+    },
+    {
+      "name": "MCP cancellation replays through REST",
+      "passed": true,
+      "elapsed_ms": 8.89
+    },
+    {
+      "name": "Cancelled meeting rejects rescheduling",
+      "passed": true,
+      "elapsed_ms": 3.97
+    },
+    {
+      "name": "Cancelled slot is bookable",
+      "passed": true,
+      "elapsed_ms": 4.03
+    },
+    {
+      "name": "Ten simultaneous requests yield one winner",
+      "passed": true,
+      "elapsed_ms": 37.2
+    },
+    {
+      "name": "Ambiguous cancellation asks for clarification",
+      "passed": true,
+      "elapsed_ms": 34.96
+    },
+    {
+      "name": "Agent discovers, checks, books and verifies",
+      "passed": true,
+      "elapsed_ms": 39.62
+    },
+    {
+      "name": "Same request ID replays the booking",
+      "passed": true,
+      "elapsed_ms": 5.04
+    },
+    {
+      "name": "Occupied slot yields alternatives",
+      "passed": true,
+      "elapsed_ms": 37.05
+    },
+    {
+      "name": "Second option uses persisted session",
+      "passed": true,
+      "elapsed_ms": 31.19
+    },
+    {
+      "name": "Cancel it affects only the selected meeting",
+      "passed": true,
+      "elapsed_ms": 35.41
+    }
+  ]
+}

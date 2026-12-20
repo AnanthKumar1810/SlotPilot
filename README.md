@@ -52,8 +52,14 @@ Only the latest proposal can be approved within 10 minutes. A fresh "yes" or
 as local, deterministic, explicit_routed, model or approval. Offline grammar
 can still execute direct commands without confirmation.
 
+The [approval review](docs/Approval-review.md) covers the confirmation messages,
+title matching and [25/25 local conversation results](evaluation/qwen-window.json).
+The six-turn Telugu-English scenario used Qwen for intent classification, then
+session state and MCP for scheduling. Demo name lookup requires SLOTPILOT_DEMO_NAMES=1.
+The benchmark covers specific phrases and synthetic users.
+
 Local verification used Python 3.12 and PostgreSQL 16.2. The full suite reported
-`135 passed, 2 warnings in 15.29s`. Ruff passed. Docker Compose 2.39.4 validated
+`147 passed, 2 warnings in 20.58s`. Ruff passed. Docker Compose 2.39.4 validated
 both configurations without a running Docker daemon. [40 gateway checks](evaluation/release-acceptance.json)
 passed with zero cleanup failures using the local planner. The same checks
 passed with restricted roles. HEAD /ready returned 200 before and after a
