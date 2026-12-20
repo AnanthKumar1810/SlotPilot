@@ -1,3 +1,4 @@
+import { decision } from "./decision.js";
 import { localMic } from "./local.js";
 import { speaker } from "./playback.js";
 import { endOfTurnDelay } from "./speech-format.js";
@@ -56,6 +57,7 @@ export function handsFree({
     sending,
     endTimer,
     phraseText = "",
+    reviewDraft = "",
     interim = false,
     hearing = false,
     previewWake = false,
@@ -80,7 +82,7 @@ export function handsFree({
     fallback = false;
     clearTimeout(endTimer);
     endTimer = 0;
-    prefix = phraseText = "";
+    prefix = phraseText = reviewDraft = "";
     interim = previewWake = false;
     activity(false);
     display("");
@@ -178,7 +180,7 @@ export function handsFree({
     sending = false;
     clearTimeout(endTimer);
     endTimer = 0;
-    phraseText = "";
+    phraseText = reviewDraft = "";
     interim = false;
     const last = mic;
     mic = null;
@@ -219,7 +221,9 @@ export function handsFree({
       ? "Reconnecting mic…"
       : hearing
         ? active
-          ? "Listening · Hearing you…"
+          ? device && access
+            ? "Listening · Tap to finish"
+            : "Listening · Hearing you…"
           : "Checking wake phrase · Tap to wake"
         : phraseText
           ? "Listening · Finishing…"
@@ -269,6 +273,7 @@ export function handsFree({
   }
   function accept(text) {
     const now = performance.now();
+    reviewDraft = "";
     if (!awake()) {
       const phrase = candidate(text);
       const match = wake.exec(phrase);
@@ -331,7 +336,14 @@ export function handsFree({
   }
   function schedule() {
     if (phraseText && !interim && !endTimer)
-      endTimer = setTimeout(finish, endOfTurnDelay(phraseText, !!device));
+      endTimer = setTimeout(
+        finish,
+        device &&
+          currentProposal() &&
+          decision(phraseText, currentProposal()?.approval?.tool) === "approve"
+          ? 900
+          : endOfTurnDelay(phraseText, !!device),
+      );
   }
   async function finish() {
     endTimer = 0;
@@ -410,6 +422,10 @@ export function handsFree({
         cycle = { proposal: currentProposal() };
         extend();
       };
+      rec.ontranscribed = () => {
+        // A turn begun while awake remains valid across slow provider responses.
+        if (mic === rec && turn && !turn.signal.aborted) extend();
+      };
       rec.onspeechstart = () => {
         if (mic !== rec) return;
         clearTimeout(noteTimer);
@@ -463,12 +479,21 @@ export function handsFree({
         preview(echo(tail) ? "" : tail);
         if (!interim) schedule();
       };
-      rec.onunclear = (reason) => {
+      rec.onunclear = (reason, localDraft = "") => {
         if (mic !== rec) return;
-        // Never promote a local preview or a previous fragment to a decision.
+        // Keep usable words for manual review only. Clear the queued
+        // command and all timers so this text cannot trigger a voice action.
+        const draft = [phraseText || reviewDraft, localDraft]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
         discard();
+        reviewDraft = draft.slice(0, prompt.maxLength);
+        if (reviewDraft) display(reviewDraft);
         clearTimeout(noteTimer);
-        note = reason || "I missed that. Please repeat.";
+        note = draft
+          ? "Part missed · Review draft or repeat"
+          : reason || "I missed that. Please repeat.";
         if (awake()) extend();
         else note += " Say Hey SlotPilot.";
         noteTimer = setTimeout(() => {
@@ -524,6 +549,15 @@ export function handsFree({
     }
   }
   label.onclick = () => {
+    if (
+      turn &&
+      !sending &&
+      !playback &&
+      hearing &&
+      !note &&
+      mic?.finishClip?.()
+    )
+      return;
     if (
       !turn ||
       sending ||

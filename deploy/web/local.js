@@ -200,7 +200,24 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
       let levels = [],
         lastChange = 0,
         previous = "";
-      const tailFrames = 25; // 800 ms of quiet ends the segment.
+      const tailFrames = 18; // 576 ms of quiet, separate from the 20 s idle timeout.
+      let peakLevel = 0,
+        tail = [],
+        authorized = false;
+      // A manual finish or an active utterance needs no second local
+      // recognition pass. Standby still requires local wake verification.
+      this.finishClip = () => {
+        if (
+          !active ||
+          waiting ||
+          signal.aborted ||
+          !token ||
+          !(authorized || awake())
+        )
+          return false;
+        finish();
+        return true;
+      };
       const maxFrames = 875;
       const emit = (text, final) => {
         if (signal.aborted) return;
@@ -218,7 +235,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         const activated = detected || !!match;
         if (activated && !awake()) this.onwake?.();
         try {
-          if (token && (awake() || activated)) {
+          if (token && (authorized || awake() || activated)) {
             status("Gnani · Transcribing…");
             const samples = new Float32Array(blocks.length * 512);
             blocks.forEach((b, i) => samples.set(b, i * 512));
@@ -272,6 +289,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           }
           if (signal.aborted) return;
           status("");
+          if (token && (authorized || activated)) this.ontranscribed?.();
           emit(text, true);
           this.onspeechend();
           if (!awake() && !activated)
@@ -289,8 +307,10 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             return;
           }
           status("");
+          const draft = free.replace(wake, " ").trim();
           this.onunclear(
             temporary ? "Connection interrupted. Please repeat." : e.message,
+            draft,
           );
           // Continue through the normal decoder reset and queued audio replay.
         }
@@ -299,6 +319,9 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         firstWakeAt = lastChange = 0;
         detected = false;
         levels = [];
+        peakLevel = 0;
+        authorized = false;
+        tail = [];
         blocks = [];
         active = false;
         quiet = 0;
@@ -338,7 +361,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             // Do not open the microphone to the provider for a single
             // speculative hypothesis repeated by both decoders.
             if (text === firstWake || blocks.length - firstWakeAt < 4) return;
-            detected = true;
+            detected = authorized = true;
             this.onwake?.();
           }
           if (text) emit(text, false);
@@ -401,6 +424,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           if (recentActivity.length > 9) recentActivity.shift();
           if (!voiced || recentActivity.filter(Boolean).length < 4) return;
           active = true;
+          authorized = awake();
           blocks = pre;
           pre = [];
           this.onspeechstart();
@@ -411,6 +435,7 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
           return;
         }
 
+        if (awake()) authorized = true;
         blocks.push(frame);
         this.guided.acceptWaveformFloat(frame);
         this.decoder.acceptWaveformFloat(frame);
@@ -418,16 +443,40 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         // threshold. Learn a steady floor only after speech stops changing.
         levels.push(rms);
         if (levels.length > 40) levels.shift();
+        const highest = Math.max(...levels);
+        const lowest = Math.min(...levels);
         const steady =
           levels.length === 40 &&
-          blocks.length - lastChange >= 40 &&
-          Math.max(...levels) < Math.min(...levels) * 1.7;
-        if (steady) noise = Math.max(noise, Math.min(...levels));
+          blocks.length - lastChange >= 28 &&
+          highest < lowest * (highest < 0.022 ? 2.4 : 1.7);
+        if (steady) noise = Math.max(noise, Math.min(0.008, lowest));
         // Bound a missed wake in changing background noise. Once awake,
         // preserve the full command window, including long dictation.
-        const recheck = !awake() && !detected && blocks.length >= 188;
-        quiet = steady || recheck ? tailFrames : voiced ? 0 : quiet + 1;
+        const recheck =
+          !authorized && !awake() && !detected && blocks.length >= 188;
+        // Follow the drop from speech to room noise. A couple of clicks
+        // should not force another full wait. Cap the relative threshold
+        // so a single loud transient cannot hide a quieter continuation.
+        peakLevel = Math.max(peakLevel * 0.993, rms);
+        const low = !voiced || rms < Math.min(0.022, peakLevel * 0.32);
+        tail.push(low);
+        if (tail.length > tailFrames + 2) tail.shift();
+        const ended =
+          low &&
+          tail.filter(Boolean).length >= tailFrames &&
+          tail.slice(-3).every(Boolean) &&
+          (blocks.length - lastChange >= 14 ||
+            levels.slice(-12).every((level) => level < 0.004));
+        quiet = steady || recheck || ended ? tailFrames : 0;
         if (quiet === tailFrames || blocks.length === maxFrames) {
+          if (ended && levels.length >= tailFrames) {
+            const floor = levels.slice(-tailFrames).sort((a, b) => a - b)[8];
+            noise = Math.max(noise, Math.min(0.008, floor));
+          }
+          if (token && authorized) {
+            finish();
+            return;
+          }
           this.guided.retrieveFinalResult();
           this.decoder.retrieveFinalResult();
           const r = this.decoder;
