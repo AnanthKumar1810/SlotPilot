@@ -3,7 +3,7 @@
 // A transcript that stops on a preposition, article, filler or correction word
 // is almost certainly unfinished ("Schedule a meeting tomorrow at…").
 const DANGLING =
-  /(?:^|\s)(?:at|on|with|and|for|to|from|by|around|about|until|the|a|an|um+|uh+|er+|hmm+|actually|wait|so|then|maybe|make it|i mean)[\s,.…-]*$/i;
+  /(?:^|\s)(?:at|on|with|and|for|to|from|by|around|about|until|the|a|an|um+|uh+|er+|hmm+|actually|wait|so|then|maybe|make it|i mean|but|instead of|include|add|invite|extend by|kuda|kooda|kani|కానీ|కూడా|తో)[\s,.…-]*$/i;
 export function isDangling(text) {
   return DANGLING.test(String(text).trim());
 }

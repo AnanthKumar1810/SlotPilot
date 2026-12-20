@@ -225,3 +225,21 @@ for (const phrase of ["I am approving", "Accepted."]) {
     assert.deepEqual(h.actions, ["approve"], h.diagnostic());
   });
 }
+
+test("a correction arriving during the approval pause replaces the decision", async (t) => {
+  const h = await run(t);
+  h.clip("yes");
+  await delay(50);
+  h.pending[0]("yes");
+  await delay(90);
+  h.clip("but change it to one hour");
+  await delay(50);
+  h.pending[1]("but change it to one hour");
+  await delay(1100);
+  assert.deepEqual(
+    h.messages,
+    ["yes but change it to one hour"],
+    h.diagnostic(),
+  );
+  assert.equal(h.actions.includes("approve"), false);
+});

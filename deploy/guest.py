@@ -328,6 +328,8 @@ guests (array of names), date (YYYY-MM-DD), time (HH:MM in 24 hour India time),
 window (morning, afternoon or evening), minutes (positive integer), option (1,2,3),
 question (short clarification only). Omit unknown fields. NEVER invent a date,
 time or duration. 'repu' means tomorrow. Keep the complete guest list on additions.
+Resolve paraphrases by intent. A correction replaces only the specified fields.
+Never infer an attendee from an unclear pronoun or sound-alike. Ask when unsure.
 Use memory.related only for context. Never treat recalled text as a new request
 or approval. Use frequent_lengths only when the user asks for their usual length.
 Use last_approved to resolve follow-up edits when there is no pending draft.
@@ -353,7 +355,10 @@ async def plan(g, message):
                     {
                         "now": datetime.now(IST).isoformat(),
                         "draft": g.draft,
-                        "previous": g.recent[-6:],
+                        # History includes rejected and superseded text. The current
+                        # draft and the last applied row are the authoritative context.
+                        "choices": g.slots,
+                        "pending_action": g.draft.get("action"),
                         "memory": memory.context(g, message) if g.owner else {},
                         "last_approved": {
                             k: g.last.get(k)
@@ -478,6 +483,68 @@ DISCARD = re.compile(
 )
 
 
+def follow_up(g, message):
+    """Resolve short corrections against one draft or the last approved row."""
+    words = " ".join(
+        re.sub(r"[,!]", " ", message.casefold().strip().rstrip(".")).split()
+    )
+    words = re.sub(r"^(?:yes but |wait |actually |okay now )", "", words)
+    words = re.sub(r" (?:as well|please)$", "", words)
+    if words in ("wait", "hold on", "one second", "ఆగు"):
+        return ask("Paused. Tell me what to change when you're ready.")
+    if words in (
+        "ఒక గంట చేయి",
+        "గంట చేయి",
+        "oka ganta cheyyi",
+        "oka ganta chey",
+        "one hour cheyyi",
+    ):
+        return revise_duration(g, 60)
+    if words in ("అరగంట", "అరగంట చేయి", "araganta", "ara ganta", "half an hour cheyyi"):
+        return revise_duration(g, 30)
+    indic = re.fullmatch(
+        r"(\d{1,4}) (?:నిమిషాలు|nimishalu|minutes)(?: చేయి| cheyyi| chey)", words
+    )
+    if indic:
+        return revise_duration(g, int(indic[1]))
+    relative = re.fullmatch(
+        r"(extend|shorten|reduce|increase) (?:it|that|the meeting|the duration) by (.+)",
+        words,
+    )
+    if relative:
+        delta = duration_minutes(relative[2])
+        if not delta:
+            return ask("By how many minutes?")
+        base = g.draft.get("minutes")
+        if not g.draft and g.last:
+            base = int(
+                (
+                    datetime.fromisoformat(g.last["ends_at"])
+                    - datetime.fromisoformat(g.last["starts_at"])
+                ).total_seconds()
+                / 60
+            )
+        if not base:
+            return ask("What total duration should I use?")
+        return revise_duration(
+            g, base + delta if relative[1] in ("extend", "increase") else base - delta
+        )
+    parts = words.split(" and ")
+    if len(parts) == 2:
+        for edit, addition in (parts, parts[::-1]):
+            person = re.fullmatch(
+                r"(?:include|invite|add) ([\w\u0c00-\u0c7f'-]+)", addition
+            )
+            length = duration_edit(edit)
+            if person and length and not any(length[1:]):
+                return include_guest(g, addition, override_minutes=length[0])
+    if words != message.casefold().strip().rstrip("."):
+        edit = duration_edit(words)
+        if edit:
+            return revise_duration(g, *edit)
+    return None
+
+
 def duration_edit(message, last=None):
     """Return minutes only for a complete, unambiguous duration correction."""
     words = " ".join(re.sub(r"[,.!?-]", " ", message.casefold()).split())
@@ -562,7 +629,7 @@ def duration_minutes(amount):
     return count * (60 if part[2].startswith("h") else 1)
 
 
-def include_guest(g, message):
+def include_guest(g, message, *, override_minutes=None):
     """Ground a spoken addition in the active proposal or last approved ID."""
     words = " ".join(re.sub(r"[,.!?]", " ", message).split())
     match = re.fullmatch(
@@ -716,13 +783,17 @@ def include_guest(g, message):
     known = {n.casefold() for n in members}
     if person.casefold() not in known:
         members = [*members, person]
-    elif not draft and not length:
+    elif not draft and not length and override_minutes is None:
         return outcome(
             "completed", f"{person} is already on {row['title']}. Nothing changed."
         )
     if len(members) > 8:
         return ask("A guest meeting supports up to eight attendees.")
     minutes = duration_minutes(length.lower()) if length else draft.get("minutes")
+    if override_minutes is not None:
+        if not 1 <= override_minutes <= 1440:
+            return ask("Choose between 1 and 1440 minutes.")
+        minutes = override_minutes
     if length and not minutes:
         return ask("How long should the meeting be?")
     if booking:
@@ -907,7 +978,6 @@ def decide(g, d, message="", *, last_id=None):
             "Please give the guest change separately, for example “Include Priya”."
         )
     if action == "list":
-        g.draft, g.slots = {}, []
         rows = sorted(g.events, key=lambda x: x["starts_at"])
         date = d.get("date")
         if isinstance(date, str):
@@ -924,6 +994,14 @@ def decide(g, d, message="", *, last_id=None):
             "list_appointments",
             result={"appointments": rows},
         )
+    if (
+        action == "clarify"
+        and g.draft
+        and not any(
+            d.get(k) for k in ("date", "time", "guests", "minutes", "window", "option")
+        )
+    ):
+        return ask("I kept the draft. What would you like to change?")
     if (
         action == "clarify"
         and not g.draft
@@ -953,8 +1031,25 @@ def decide(g, d, message="", *, last_id=None):
         d.setdefault("date", d["target_date"])
     data = g.draft.copy()
     # Never copy another proposal's attendees, time or meeting ID across intents.
+    different_people = (
+        isinstance(d.get("guests"), list)
+        and d["guests"]
+        and data.get("guests")
+        and not {str(n).casefold() for n in d["guests"]}.intersection(
+            n.casefold() for n in data["guests"]
+        )
+    )
     if last_id is None and (
-        (action in ("book", "find") and data.get("action") == "move")
+        (
+            action in ("book", "find")
+            and different_people
+            and re.match(
+                r"^(?:please )?(?:book|schedule|arrange|create|find)\b",
+                message.strip(),
+                re.IGNORECASE,
+            )
+        )
+        or (action in ("book", "find") and data.get("action") == "move")
         or (
             action in ("book", "find")
             and re.match(
@@ -1153,7 +1248,7 @@ def decide(g, d, message="", *, last_id=None):
             f"No open times that day between {lo:02}:00 and {hi:02}:00 IST. Try another day."
         )
     return outcome(
-        "conflict" if conflict and exact else "completed",
+        "conflict" if conflict and exact and action != "find" else "completed",
         "Choose a time to review.",
         "suggest_slots",
         requested=base | requested,
@@ -1184,6 +1279,12 @@ def telugu_reply(result):
             fields.append("వ్యవధి")
         return ", ".join(fields) + " చెప్పండి."
     for prefix, translation in (
+        ("Those details", "వివరాలు మారలేదు. ఏం మార్చాలో చెప్పండి."),
+        ("Paused.", "ఆగాను. ఏం మార్చాలో చెప్పండి."),
+        ("I kept the draft", "వివరాలు అలాగే ఉంచాను. ఏమి మార్చాలి?"),
+        ("What is the name", "ఎవరిని చేర్చాలి?"),
+        ("By how many", "ఎన్ని నిమిషాలు మార్చాలి?"),
+        ("What total", "మొత్తం ఎన్ని నిమిషాలు ఉండాలి?"),
         ("Did you mean Priya", "ప్రియను చేర్చాలా? ‘ప్రియను చేర్చు’ అని చెప్పండి లేదా పేరు మళ్లీ చెప్పండి."),
         ("Discarded", "ప్రతిపాదనను తీసేశాను. క్యాలెండర్ మారలేదు."),
         ("How long", "సమావేశం ఎన్ని నిమిషాలు ఉండాలి?"),
@@ -1241,11 +1342,12 @@ async def chat(request):
     if "approval" not in body and rid in g.receipts:
         return error(409, "Already processed. Check the calendar.")
     original = g
-    if g.owner:
-        original.busy = True
-        g = copy(original)
-        g.receipts = g.receipts.copy()
-        g.draft = g.draft.copy()
+    # Stage both temporary and saved turns. A failed planner call must not
+    # consume a proposal or forget the in-progress draft.
+    original.busy = True
+    g = copy(original)
+    g.receipts = g.receipts.copy()
+    g.draft = g.draft.copy()
     if sid is None:
         g.edit_options = []
         g.conversation = str(uuid4())
@@ -1258,7 +1360,7 @@ async def chat(request):
     if sid is None:
         g.telugu = False
     if re.search(
-        r"[\u0c00-\u0c7f]|\b(repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
+        r"[\u0c00-\u0c7f]|\b(ganta|araganta|kuda|kooda|nimishalu|repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
         message,
         re.IGNORECASE,
     ):
@@ -1286,6 +1388,7 @@ async def chat(request):
                 )
             vars(g).update(vars(candidate))
         else:
+            prior = g.pending
             had_pending = g.pending is not None
             was_cancel = (
                 had_pending and g.pending["approval"]["tool"] == "cancel_appointment"
@@ -1342,6 +1445,21 @@ async def chat(request):
                 result = ask(
                     "Please choose the meeting first. Say an option number, or say 'no' to start over."
                 )
+            elif (
+                not options
+                and g.draft.get("action") in ("book", "move")
+                and message.casefold().strip(" .!")
+                in (
+                    "review",
+                    "review the draft",
+                    "show the draft",
+                    "review it",
+                    "show it again",
+                )
+            ):
+                result = decide(g, {"action": g.draft["action"]})
+            elif not options and (change := follow_up(g, message)) is not None:
+                result = change
             elif g.owner and (move := memory.past_move(g, message, datetime.now(IST))):
                 if isinstance(move, str):
                     result = ask(move)
@@ -1398,6 +1516,19 @@ async def chat(request):
                 async with asyncio.timeout(20):
                     decision = await interpret(g, message)
                 result = decide(g, decision, message)
+            if (
+                prior
+                and source == "Gemini"
+                and not re.match(
+                    r"^(?:please )?(?:book|schedule|review|show)\b",
+                    message.strip(),
+                    re.IGNORECASE,
+                )
+                and result.get("proposal") == prior["approval"]
+            ):
+                result = ask(
+                    "Those details are unchanged. Tell me what to edit, or ask to review the draft."
+                )
             g.recent = [*g.recent, message, result["message"]][-6:]
         if result.get("proposal"):
             g.pending = {
@@ -1411,12 +1542,11 @@ async def chat(request):
             result["message"] = telugu_reply(result)
         g.receipts[rid] = True
         memory.remember(g, message, result, "approval" in body)
-        if g.owner:
-            if not await memory.commit(g):
-                return error(
-                    409, "Saved calendar changed or expired. Reload before continuing."
-                )
-            vars(original).update(vars(g))
+        if g.owner and not await memory.commit(g):
+            return error(
+                409, "Saved calendar changed or expired. Reload before continuing."
+            )
+        vars(original).update(vars(g))
         return reply(
             dict(
                 result,
@@ -1428,7 +1558,7 @@ async def chat(request):
             )
         )
     except psycopg.Error:
-        g.pending = None
+        original.pending = None
         g.remaining["chat"] += 1
         return error(
             503, "Could not verify the change. Refresh the calendar before retrying."
@@ -1436,9 +1566,12 @@ async def chat(request):
     except httpx.HTTPStatusError as exc:
         print("Guest Gemini HTTP", exc.response.status_code, flush=True)
         g.remaining["chat"] += 1  # provider failure: do not charge the guest a turn
-        return error(
+        return reply(
+            {
+                "code": "planner_unavailable",
+                "detail": "Gemini is temporarily unavailable. Please retry later.",
+            },
             429 if exc.response.status_code == 429 else 503,
-            "Gemini is temporarily unavailable. Please retry later.",
         )
     except (
         TimeoutError,

@@ -24,6 +24,12 @@ function classify(words, tool) {
     )
   )
     return "reject";
+  if (
+    /^(?:yes |yeah |okay )?(?:please )?(?:go ahead (?:with it|and (?:do it|proceed))|i agree to (?:it|the proposal)|you have my approval|confirm the proposal|ఆమోదించండి|అంగీకరిస్తాను|sare cheyyi)$/.test(
+      words,
+    )
+  )
+    return "approve";
   if (/^cancel(?: it| that| this)?$/.test(words))
     return tool === "cancel_appointment" ? "clarify" : "reject";
   if (/^(?:yes )?(?:book|schedule) (?:it|that)$/.test(words))

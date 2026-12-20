@@ -76,6 +76,57 @@ class Regressions(unittest.TestCase):
         self.assertEqual(r["status"], "confirm", r)
         self.assertEqual(self.approve()["status"], "completed")
 
+    def test_compound_invalid_length_never_adds_guest(self):
+        row = self.rahul()
+        for minutes in (0, 1441):
+            out = self.say(f"Include Priya and make it {minutes} minutes")
+            self.assertEqual(out["status"], "clarify")
+            self.assertNotIn("proposal", out)
+            self.assertIn(row, self.rows())
+
+    def test_pause_and_list_then_review_same_draft(self):
+        self.say(
+            "Book a meeting with Sanjay",
+            {
+                "action": "book",
+                "guests": ["Sanjay"],
+                "date": day(5),
+                "time": "17:00",
+                "minutes": 30,
+            },
+        )
+        self.assertEqual(self.say("Hold on")["status"], "clarify")
+        self.say("List meetings", {"action": "list"})
+        self.assertEqual(
+            self.say("Review the draft")["proposal"]["arguments"]["member_ids"],
+            ["Sanjay"],
+        )
+        other = self.say(
+            "Book a meeting with Nila", {"action": "book", "guests": ["Nila"]}
+        )
+        self.assertEqual(other["status"], "clarify")
+        self.assertNotIn("proposal", other)
+
+    def test_unclear_turn_and_echo_cannot_repeat_old_card(self):
+        intent = {
+            "action": "book",
+            "guests": ["Mira"],
+            "date": day(6),
+            "time": "13:00",
+            "minutes": 30,
+        }
+        self.say("Meet Mira", intent)
+        self.assertEqual(self.say("Unclear", intent)["status"], "clarify")
+        self.assertEqual(
+            self.say("Make it one hour")["proposal"]["arguments"]["ends_at"][11:16],
+            "14:00",
+        )
+        self.assertEqual(self.say("What?", {"action": "clarify"})["status"], "clarify")
+        self.assertEqual(
+            self.say("Review the draft")["proposal"]["arguments"]["ends_at"][11:16],
+            "14:00",
+        )
+
     def test_spoken_duration_before_date(self):
         self.say("Book a meeting with Rahul", {"action": "book", "guests": ["Rahul"]})
         question = self.say("Thirty five minutes.")

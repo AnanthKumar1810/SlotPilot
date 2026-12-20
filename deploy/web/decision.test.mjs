@@ -98,3 +98,20 @@ test("natural decisions are bound to the reviewed proposal", () => {
       phrase,
     );
 });
+
+test("natural confirmations and interrupted edits remain distinct", () => {
+  for (const text of [
+    "I agree to the proposal",
+    "Go ahead with it",
+    "sare cheyyi",
+    "ఆమోదించండి",
+  ])
+    assert.equal(voiceDecision(text, card, cycle, false), "approve");
+  for (const text of [
+    "Go ahead with it?",
+    "Wait, I agree to it but change the time",
+    "Go ahead with it unless Rahul is busy",
+    "Yes but",
+  ])
+    assert.notEqual(voiceDecision(text, card, cycle, false), "approve");
+});

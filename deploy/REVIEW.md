@@ -112,3 +112,39 @@ at 16:00. The client validates times, title and participants before saying yes.
 It compares active calendar snapshots for unexpected edits. This cannot detect
 transient changes that are undone between reads. Elapsed times include REST
 checks and the manual pause on the restart case.
+
+## Conversation release check
+
+Use a disposable PostgreSQL database whose name ends in `_test`. Set
+`DATABASE_URL` for that database only. The suite initializes its two guest
+tables and inserts synthetic calendar records. Discard the database after use.
+Run from the repository root with the test dependencies and Node 22.12+.
+
+```sh
+python -m deploy.conversation_matrix
+node --test deploy/web/*.test.mjs
+```
+
+The Python command runs ten cases each for field collection, duration edits,
+attendees, combined edits, time and meeting choices, stale approvals, recall,
+multi-meeting conversations, failure recovery and spoken decisions.
+Each case runs in three modes.
+
+- **off** verifies a fresh calendar on reload.
+- **on** reopens the saved calendar using the same browser cookie and checks
+  that clearing memory invalidates the old cookie.
+- **restart** also terminates the app worker at a conversation checkpoint,
+  starts a fresh worker and reopens using only the cookie. It checks session,
+  pending proposal and calendar before continuing.
+
+Require 300 passes and zero failures. These checks exercise the HTTP handlers
+through Starlette TestClient and PostgreSQL. The planner uses fixed intent
+responses. The spoken decision cases use finalized transcripts and the
+application's JavaScript classifier. Run a separate live voice check for
+provider changes and a physical microphone check for acoustic performance.
+
+The visible history includes drafts and rejections. Scheduling recall only
+uses the latest calendar row for each distinct approved meeting represented
+in the last 100 exchanges. Cancelled meetings and unapproved proposals do
+not contribute to the duration statistics. A preference set explicitly in
+Memory remains separate from these statistics.

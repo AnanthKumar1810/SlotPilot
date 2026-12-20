@@ -325,6 +325,7 @@ async function request(path, body, key = token) {
     const reason = await response.json().catch(() => ({}));
     const failure = Error(reason.detail || "Guest service unavailable.");
     failure.status = response.status;
+    failure.code = reason.code;
     throw failure;
   }
   if (!response.ok)
@@ -656,6 +657,9 @@ async function converse(message, cycle, recovered) {
       remove_member: "Remove a guest from",
     }[r.proposal.tool];
     const people = guests(a).join(", ");
+    const repeatNames =
+      !a.member_id && a.title === "Meeting with " + guests(a).join(" and ");
+    const spokenPeople = repeatNames ? "" : people;
     const guest = a.member_id
       ? " Guest: " + (names[a.member_id] || a.member_id) + "."
       : "";
@@ -669,7 +673,7 @@ async function converse(message, cycle, recovered) {
     const description =
       te && teAction
         ? a.title +
-          (people ? ", " + people + " తో" : "") +
+          (spokenPeople ? ", " + spokenPeople + " తో" : "") +
           ", " +
           when(a) +
           " " +
@@ -680,7 +684,7 @@ async function converse(message, cycle, recovered) {
           a.title +
           ", " +
           when(a) +
-          (people ? ", with " + people : "") +
+          (spokenPeople ? ", with " + spokenPeople : "") +
           "." +
           guest;
     if (
@@ -693,8 +697,16 @@ async function converse(message, cycle, recovered) {
       return "Please review the full proposal on screen before approving.";
     cycle.proposal = pending;
     if (edit && !te)
-      return edit + ". " + a.title + ", " + when(a) + ". Shall I proceed?";
-    return description + (te ? " కొనసాగించనా?" : " Shall I proceed?");
+      return (
+        edit +
+        ". " +
+        a.title +
+        (spokenPeople ? ", with " + spokenPeople : "") +
+        ", " +
+        when(a) +
+        ". Shall I proceed?"
+      );
+    return te && teAction ? description : description + " Shall I proceed?";
   }
   if (slots.length) {
     if (te) return r.message + " " + slots.map(when).join(". ");
@@ -813,6 +825,31 @@ async function send(raw, approval = null, voice = false) {
       esc(err.message) + " Check the calendar before retrying.",
     );
     if (token !== sentWith || err.reconnectFailed) return;
+    if (
+      guestMode() &&
+      !approval &&
+      pending &&
+      err.code === "planner_unavailable" &&
+      [429, 503].includes(err.status)
+    ) {
+      // Only a guaranteed pre-execution failure can restore the previous card.
+      // A fresh object invalidates the old microphone cycle.
+      const old = pending;
+      append(
+        "bubble",
+        "Your edit wasn't applied. This is the previous proposal.",
+      );
+      reply(
+        {
+          status: "confirm",
+          proposal: old.approval,
+          session_id: old.session_id,
+          request_id: old.request_id,
+        },
+        old.message,
+      );
+      return;
+    }
     pending = null;
     // Keep the conversation (and its draft) after a transient provider failure.
     if (!guestMode() && ![429, 503].includes(err.status)) session = null;

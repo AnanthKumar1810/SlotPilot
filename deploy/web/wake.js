@@ -258,6 +258,7 @@ export function handsFree({
       words &&
       (" " + spoken + " ").includes(" " + words + " ") &&
       (words.split(" ").length >= 3 ||
+        decision(text, currentProposal()?.approval?.tool) === "approve" ||
         /^(approve (the )?change|reject change|yes|confirm|book it|go ahead)$/.test(
           words,
         ))

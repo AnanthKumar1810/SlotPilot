@@ -48,3 +48,8 @@ test("Telugu time and overnight dates are spoken", () => {
   assert.match(spokenWhen(event,true),/నుండి.*వరకు/);
   assert.match(spokenWhen(event),/Monday.*Tuesday/);
 });
+
+test("wait for corrections or an unfinished guest addition in both languages", () => {
+  for (const text of ["yes but", "wait, add", "Priya kuda", "ప్రియ కూడా"])
+    assert.equal(endOfTurnDelay(text,true),3000);
+});

@@ -124,7 +124,7 @@ def remember(g, message, result, approved):
 
 
 def context(g, message):
-    """Rank past exchanges by person/title overlap, including older conversations."""
+    """Join distinct approvals to live events. Never use draft text as evidence."""
     words = set(re.findall(r"\w+", message.casefold())) - {
         "a",
         "it",
@@ -139,27 +139,33 @@ def context(g, message):
         "on",
         "at",
     }
+    events = {e["id"]: e for e in g.events}
     selected = []
     lengths = Counter()
-    for i, item in enumerate(g.history):
-        e = item.get("meeting", {})
-        if item.get("approved") and not e.get("cancelled"):
-            delta = datetime.fromisoformat(e["ends_at"]) - datetime.fromisoformat(
-                e["starts_at"]
-            )
-            lengths[int(delta.total_seconds() / 60)] += 1
-        summary = " ".join(
-            [item["user"], item["reply"], e.get("title", ""), *e.get("member_ids", [])]
+    seen = set()
+    for i, item in enumerate(reversed(g.history)):
+        if not item.get("approved"):
+            continue
+        uid = item.get("meeting", {}).get("id")
+        if uid in seen or uid not in events:
+            continue
+        seen.add(uid)
+        e = events[uid]
+        delta = datetime.fromisoformat(e["ends_at"]) - datetime.fromisoformat(
+            e["starts_at"]
         )
+        lengths[int(delta.total_seconds() / 60)] += 1
+        summary = " ".join([e["title"], *e.get("member_ids", [])])
         score = len(words.intersection(re.findall(r"\w+", summary.casefold())))
         if score:
             selected.append(
                 (
                     score,
-                    i,
+                    -i,
                     {
                         "summary": summary[:450],
-                        "start": e.get("starts_at"),
+                        "start": e["starts_at"],
+                        "end": e["ends_at"],
                         "at": item["at"],
                     },
                 )
