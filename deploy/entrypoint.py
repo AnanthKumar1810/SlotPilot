@@ -151,10 +151,10 @@ async def proxy(request: Request):
     origins = request.headers.getlist("origin")
     host = request.headers.get("host", "")
     if port == 8001 and origins:
-        expected = "https://" + host
+        expected = {"https://" + host}
         if host.startswith(("localhost:", "127.0.0.1:")):
-            expected = "http://" + host
-        if origins != [expected]:
+            expected.add("http://" + host)
+        if len(origins) != 1 or origins[0] not in expected:
             return JSONResponse({"detail": "Invalid origin"}, 403)
     # Build from a fixed loopback origin. Never forward an external Host,
     # forwarded-* headers, cookies or hop headers.

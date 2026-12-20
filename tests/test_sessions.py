@@ -43,6 +43,13 @@ def test_restart_and_history(setup):
         url = "/agent/sessions/" + sid
         history = client.get(url).json()
         assert history["total"] == 4
+        saved = history["turns"][1]["response"]["trace"]
+        assert saved == selected["trace"]
+        assert [step["purpose"] for step in saved[1:]] == [
+            "check_availability",
+            "execute_change",
+            "read_back",
+        ]
         assert history["turns"][1]["response"]["trace"][-1]["tool"] == "get_appointment"
         assert client.get(url, headers=headers[1]).status_code == 404
         assert (

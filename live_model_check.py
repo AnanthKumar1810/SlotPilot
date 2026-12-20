@@ -50,7 +50,20 @@ def check(client, api, agent, evidence):
     start = (datetime.now(UTC) + timedelta(days=14)).replace(
         hour=10, minute=0, second=0, microsecond=0
     )
-    end = start + timedelta(minutes=30)
+    evidence["stage"] = "find_free_interval"
+    for _ in range(7):
+        end = start + timedelta(minutes=30)
+        window = {
+            "starts_at": start.isoformat(),
+            "ends_at": end.isoformat(),
+            "member_ids": [],
+        }
+        free = client.post(api + "/availability", json=window).raise_for_status().json()
+        if free["available"] is True:
+            break
+        start += timedelta(days=1)
+    else:
+        raise Failed("Use a free demo calendar. Seven candidate slots are occupied.")
     collection = api + "/appointments"
 
     def chat(message, status, preview=None):
@@ -70,6 +83,19 @@ def check(client, api, agent, evidence):
         if not sid:
             sid = str(UUID(answer["session_id"]))
         require(answer["session_id"] == sid, "Session changed")
+        evidence.setdefault("turns", []).append(
+            {
+                "status": answer["status"],
+                "trace": [
+                    {
+                        k: step[k]
+                        for k in ("tool", "purpose", "outcome", "discovered")
+                        if k in step
+                    }
+                    for step in answer["trace"]
+                ],
+            }
+        )
         require(answer["status"] == status, f"Expected agent status {status}")
         return answer
 
@@ -108,11 +134,21 @@ def check(client, api, agent, evidence):
 
     evidence["stage"] = "booking_preview"
     require(not active(), "Unexpected title collision")
-    command = f"Book a meeting titled '{title}' on {start:%Y-%m-%d} from 10:00 to 10:30 UTC. No guests."
+    command = f"Book a meeting titled '{title}' from {start.isoformat()} to {end.isoformat()}. No guests."
     evidence["cleanup"] = "pending"
     try:
         preview = chat(command, "confirm")
         action = preview["proposal"]
+        proposed = action["arguments"]
+        evidence["proposal_checks"] = {
+            "tool": action["tool"] == "book_appointment",
+            "title": proposed.get("title") == title,
+            "start": bool(proposed.get("starts_at"))
+            and datetime.fromisoformat(proposed["starts_at"]) == start,
+            "end": bool(proposed.get("ends_at"))
+            and datetime.fromisoformat(proposed["ends_at"]) == end,
+            "guests": proposed.get("member_ids", []) == [],
+        }
         require(
             action["tool"] == "book_appointment" and matches(action["arguments"]),
             "Refused a different meeting, time or participant list",

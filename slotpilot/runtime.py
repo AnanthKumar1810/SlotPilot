@@ -171,9 +171,14 @@ class Run:
             "The change may have committed. Check the calendar before retrying with the same request ID.",
         )
 
-    async def invoke(self, session, name, args):
+    async def invoke(self, session, name, args, *, purpose):
         for attempt in (1, 2):
-            step = {"tool": name, "attempt": attempt, "outcome": "pending"}
+            step = {
+                "tool": name,
+                "purpose": purpose,
+                "attempt": attempt,
+                "outcome": "pending",
+            }
             self.trace.append(step)
             try:
                 result = await asyncio.wait_for(
@@ -270,7 +275,10 @@ class Run:
                     if "check_availability" not in tools:
                         return self.answer("failed", "Preflight tool unavailable.")
                     check, error = await self.invoke(
-                        session, "check_availability", window
+                        session,
+                        "check_availability",
+                        window,
+                        purpose="preflight_availability",
                     )
                     if error:
                         return self.answer(
@@ -298,6 +306,7 @@ class Run:
                                 "duration_minutes": minutes,
                                 "limit": 3,
                             },
+                            purpose="suggest_alternatives",
                         )
                         if error:
                             return self.answer(
@@ -314,6 +323,7 @@ class Run:
                         session,
                         "get_appointment",
                         {"appointment_id": args["appointment_id"]},
+                        purpose="verify_target",
                     )
                     if error:
                         return self.answer(
@@ -340,7 +350,14 @@ class Run:
                     args = args | {"expected_version": access.version(self.previous)}
                 self.pending = True
                 args = args | {"idempotency_key": f"agent-{self.request.request_id}"}
-            result, error = await self.invoke(session, name, args)
+            purpose = "read_calendar"
+            if name in WRITES:
+                purpose = "execute_approved_change" if self.model else "execute_change"
+            elif name == "check_availability":
+                purpose = "check_availability"
+            elif name == "suggest_slots":
+                purpose = "suggest_alternatives"
+            result, error = await self.invoke(session, name, args, purpose=purpose)
             if error:
                 if self.pending and error not in (404, 409, 422):
                     return self.unknown()
@@ -356,7 +373,10 @@ class Run:
                 )
             if name in WRITES:
                 current, error = await self.invoke(
-                    session, "get_appointment", {"appointment_id": result["id"]}
+                    session,
+                    "get_appointment",
+                    {"appointment_id": result["id"]},
+                    purpose="read_back",
                 )
                 if error or not verified(name, args, result, current):
                     return self.unknown()
