@@ -145,8 +145,6 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U slotpilot_test -d slotpilot_release_test"
           --health-interval 3s --health-timeout 3s --health-retries 20
-    env:
-      DATABASE_URL: postgresql://slotpilot_test:local_matrix_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/slotpilot_release_test
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,6 +157,8 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt
       - name: Run all 300 conversation cases on PostgreSQL
+        env:
+          DATABASE_URL: postgresql://slotpilot_test:local_matrix_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/slotpilot_release_test
         run: |
           set -o pipefail
           python -m deploy.conversation_matrix | tee conversation-matrix.log
