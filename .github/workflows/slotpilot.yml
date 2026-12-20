@@ -67,14 +67,14 @@ jobs:
           set -euo pipefail
           export API_TOKEN=$(openssl rand -hex 32)
           export DB_PASSWORD=$(openssl rand -hex 24)
-          export AGENT_MODEL=qwen2.5:1.5b
+          export AGENT_MODEL=qwen2.5:3b
           export AGENT_EXPLICIT_ROUTING=1
           export AGENT_MODEL_URL=http://host.docker.internal:11434/v1/chat/completions
           python -m pip install -r requirements.txt
           docker run -d --name inference -p 127.0.0.1:11434:11434 ollama/ollama
           curl -fsS --retry 12 --retry-all-errors --max-time 6 --retry-delay 2 http://localhost:11434/api/tags
           docker exec inference ollama pull "$AGENT_MODEL"
-          curl -fsS http://localhost:11434/api/generate -d '{"model":"qwen2.5:1.5b","keep_alive":"15m"}'
+          curl -fsS http://localhost:11434/api/generate -d '{"model":"qwen2.5:3b","keep_alive":"15m"}'
           docker network create inference-net
           docker network connect --alias host.docker.internal inference-net inference
           printf "services:\n  agent:\n    networks: [default, inference-net]\nnetworks:\n  inference-net:\n    external: true\n" > compose.override.yaml

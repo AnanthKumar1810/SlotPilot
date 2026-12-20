@@ -55,3 +55,14 @@ def test_binding_needs_independent_agreement(monkeypatch, reply):
         }
     else:
         assert "clarify" in decision
+
+
+def test_classification_omits_target_but_binding_preserves_it():
+    from slotpilot.explicit import bind, route_request
+
+    uid = "f1234567-9876-4321-8123-000000000001"
+    message = "cancel " + uid
+    payload = route_request("test", message, TOOLS)
+    assert uid not in json.dumps(payload)
+    assert payload["messages"][-1]["content"] == "cancel the specified appointment"
+    assert bind(message, TOOLS, datetime.now(UTC))["arguments"]["appointment_id"] == uid

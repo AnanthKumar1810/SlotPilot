@@ -36,6 +36,18 @@ def bind(message, tools, now):
 
 
 def route_request(model, message, tools):
+    # The classifier only needs to know that a target exists. Keep actual
+    # identifiers local to the binding and authorization layer.
+    message = re.sub(
+        r"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b",
+        "the specified appointment or person",
+        message,
+    )
+    message = re.sub(
+        r"(?i)^(cancel|get) (?:appointment |meeting )?the specified appointment or person$",
+        r"\1 the specified appointment",
+        message,
+    )
     operations = sorted(tools) + ["clarify"]
     return {
         "model": model,
@@ -45,6 +57,9 @@ def route_request(model, message, tools):
                 "role": "system",
                 "content": "Classify the user's scheduling intent. Return a JSON object with one key, tool. "
                 "Use the requested operation, not a prerequisite. Scheduling a new meeting means book_appointment. "
+                "Cancelling an existing meeting means cancel_appointment. Looking up one means get_appointment. "
+                "Listing meetings means list_appointments. Moving a meeting means reschedule_appointment. "
+                "Adding or removing a guest means add_member or remove_member respectively. "
                 "Choose clarify for unclear or compound intent. Available labels: "
                 + ", ".join(operations),
             },
