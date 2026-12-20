@@ -67,7 +67,7 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
   const controller = new AbortController();
   const capture = el("capture"),
     preview = el("preview"),
-    input = content.querySelector("input");
+    input = content.querySelector("input[type=file]");
   const supported = !!(
     window.MediaRecorder &&
     window.OfflineAudioContext &&

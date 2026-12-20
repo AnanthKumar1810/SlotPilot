@@ -38,6 +38,8 @@ with sync_playwright() as w:
     page.clock.install()
     page.goto("https://review.test/")
     page.click("#voice")
+    assert page.locator("#voice-token").is_editable()
+    assert page.locator("input[type=file]").is_disabled()
     page.select_option("#engine", "browser")
     page.click("#hands-free")
     page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
