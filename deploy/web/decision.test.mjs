@@ -59,3 +59,42 @@ test("unrelated, ambiguous, partial and stale speech cannot authorize a change",
       "clarify",
     );
 });
+
+test("natural decisions are bound to the reviewed proposal", () => {
+  for (const phrase of [
+    "I am approving",
+    "I’m approving it.",
+    "Accepted.",
+    "I accept",
+    "Approved!",
+    "Confirmed",
+    "I confirm",
+    "ఆమోదిస్తున్నాను",
+    "అంగీకరిస్తున్నాను",
+  ]) {
+    assert.equal(voiceDecision(phrase, card, cycle, false), "approve", phrase);
+    assert.equal(voiceDecision(phrase, null, cycle, false), "missing");
+    assert.equal(voiceDecision(phrase, { ...card }, cycle, false), "clarify");
+    assert.equal(voiceDecision(phrase, card, cycle, true), "clarify");
+  }
+  for (const phrase of [
+    "Accepted?",
+    "ఆమోదిస్తున్నాను?",
+    "Proceed?",
+    "yep?",
+    "అంగీకరిస్తున్నాను?",
+    "I am approving?",
+    "not accepted",
+    "I am not approving",
+    "Approved if available",
+    "Accepted but make it an hour",
+    "Rahul accepted",
+    "I approve, wait",
+    "I'm approving only if Priya accepts",
+  ])
+    assert.notEqual(
+      voiceDecision(phrase, card, cycle, false),
+      "approve",
+      phrase,
+    );
+});

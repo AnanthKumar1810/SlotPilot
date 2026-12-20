@@ -632,7 +632,7 @@ async function converse(message, cycle, recovered) {
   if (choice === "missing") return "There is no pending change to confirm.";
   if (choice === "clarify") {
     cycle.proposal = pending;
-    return "I didn't get a clear decision. Shall I proceed with the proposal on screen?";
+    return "Nothing changed. Please review the current proposal and repeat your decision or edit.";
   }
   const r = await send(
     choice === "reject" ? "Reject proposal" : message,
@@ -724,6 +724,8 @@ async function send(raw, approval = null, voice = false) {
   if (!voice) listener.stop();
   let message = raw.trim();
   if (!message || busy) return;
+  if (!voice && !approval && !pending && decision(message) === "approve")
+    return toast("There is no pending change to confirm.");
   if (!voice && !approval && pending) {
     const choice = decision(message, pending.approval.tool);
     if (choice === "approve") approval = pending;

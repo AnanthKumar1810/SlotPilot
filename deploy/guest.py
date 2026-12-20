@@ -516,25 +516,49 @@ def duration_minutes(amount):
     if amount in ("one and a half hours", "an hour and a half"):
         return 90
     part = re.fullmatch(
-        r"([0-9]{1,4}|a|an|one|two|three|fifteen|twenty|thirty|forty five|sixty|ninety) *(hours?|hrs?|minutes?|mins?)",
+        r"([0-9]{1,4}|[a-z]+(?:[- ][a-z]+)?) *(hours?|hrs?|minutes?|mins?)",
         amount,
     )
     if not part:
         return None
-    names = {
-        "a": 1,
-        "an": 1,
-        "one": 1,
-        "two": 2,
-        "three": 3,
-        "fifteen": 15,
-        "twenty": 20,
-        "thirty": 30,
-        "forty five": 45,
-        "sixty": 60,
-        "ninety": 90,
-    }
-    count = int(part[1]) if part[1].isdigit() else names[part[1]]
+    number = part[1].replace("-", " ")
+    if number.isdigit():
+        count = int(number)
+    else:
+        units = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+        small = units + [
+            "ten",
+            "eleven",
+            "twelve",
+            "thirteen",
+            "fourteen",
+            "fifteen",
+            "sixteen",
+            "seventeen",
+            "eighteen",
+            "nineteen",
+        ]
+        tens = [
+            "twenty",
+            "thirty",
+            "forty",
+            "fifty",
+            "sixty",
+            "seventy",
+            "eighty",
+            "ninety",
+        ]
+        first, _, second = number.partition(" ")
+        if number in ("a", "an"):
+            count = 1
+        elif number in small:
+            count = small.index(number) + 1
+        elif first in tens and (not second or second in units):
+            count = (tens.index(first) + 2) * 10
+            if second:
+                count += units.index(second) + 1
+        else:
+            return None
     return count * (60 if part[2].startswith("h") else 1)
 
 
@@ -1040,14 +1064,22 @@ def decide(g, d, message="", *, last_id=None):
     )
     if names and title.casefold() in {"meeting", "call", "appointment"}:
         title = title.capitalize() + " with " + " and ".join(names)
-    if not data.get("date"):
-        return ask(
-            "When should I schedule "
-            + ("the meeting with " + " and ".join(names) if names else title)
-            + "? Tell me the day, start time and duration."
-        )
     if not data.get("minutes") and g.preferences.get("minutes"):
         data["minutes"] = g.preferences["minutes"]
+    if not data.get("date"):
+        missing = ["day"]
+        if not data.get("time") and not data.get("window") and action != "find":
+            missing.append("start time")
+        if not data.get("minutes"):
+            missing.append("duration")
+        fields = (
+            ", ".join(missing[:-1]) + " and " + missing[-1]
+            if len(missing) > 1
+            else missing[0]
+        )
+        subject = "the meeting with " + " and ".join(names) if names else title
+        length = f" for {data['minutes']} minutes" if data.get("minutes") else ""
+        return ask(f"When should I schedule {subject}{length}? Tell me the {fields}.")
     if not data.get("minutes"):
         return ask("How long should the meeting be?")
     exact = data.get("time")
@@ -1144,11 +1176,17 @@ def telugu_reply(result):
         if data.get("cancelled"):
             return f"{data['title']} రద్దు చేశాను."
         return f"{data['title']} వివరాలు క్యాలెండర్‌లో సేవ్ చేశాను."
+    if text.startswith("When should"):
+        fields = ["రోజు"]
+        if "start time" in text.rsplit("Tell me the ", 1)[-1]:
+            fields.append("ప్రారంభ సమయం")
+        if "duration" in text.rsplit("Tell me the ", 1)[-1]:
+            fields.append("వ్యవధి")
+        return ", ".join(fields) + " చెప్పండి."
     for prefix, translation in (
         ("Did you mean Priya", "ప్రియను చేర్చాలా? ‘ప్రియను చేర్చు’ అని చెప్పండి లేదా పేరు మళ్లీ చెప్పండి."),
         ("Discarded", "ప్రతిపాదనను తీసేశాను. క్యాలెండర్ మారలేదు."),
         ("How long", "సమావేశం ఎన్ని నిమిషాలు ఉండాలి?"),
-        ("When should", "ఏ రోజు, ఎన్ని గంటలకు, ఎంత సేపు సమావేశం పెట్టాలి?"),
         ("What start", "ఎన్ని గంటలకు ప్రారంభించాలి?"),
         ("That time", "ఆ సమయం గడిచిపోయింది. వేరే సమయం చెప్పండి."),
         ("Who should", "ఎవరితో, ఎప్పుడు సమావేశం పెట్టాలి?"),
@@ -1311,6 +1349,17 @@ async def chat(request):
                     uid, members, fields = move
                     g.draft = {"edited_members": members, "edit_for": uid}
                     result = decide(g, fields, last_id=uid)
+            elif (
+                not options
+                and g.draft.get("action") in ("book", "move", "find")
+                and (
+                    minutes := duration_minutes(
+                        message.casefold().strip(" .!").removeprefix("for ")
+                    )
+                )
+                is not None
+            ):
+                result = decide(g, {"action": g.draft["action"], "minutes": minutes})
             elif (
                 edit := duration_edit(message, g.last if not g.draft else None)
             ) is not None:

@@ -76,6 +76,30 @@ class Regressions(unittest.TestCase):
         self.assertEqual(r["status"], "confirm", r)
         self.assertEqual(self.approve()["status"], "completed")
 
+    def test_spoken_duration_before_date(self):
+        self.say("Book a meeting with Rahul", {"action": "book", "guests": ["Rahul"]})
+        question = self.say("Thirty five minutes.")
+        self.assertIn("35 minutes", question["message"])
+        self.assertNotIn("duration", question["message"])
+        self.assertEqual(self.planner.await_count, 1)
+        proposal = self.say(
+            "Tomorrow at three p m", {"action": "book", "date": day(1), "time": "15:00"}
+        )
+        self.assertIn("T15:35", proposal["proposal"]["arguments"]["ends_at"])
+
+    def test_replacing_spoken_duration(self):
+        self.say(
+            "He's not my kid. Book a meeting with Rahul",
+            {"action": "book", "guests": ["Rahul"]},
+        )
+        self.say("Thirty-five minutes.")
+        proposal = self.say(
+            "Tomorrow at three p m for forty five minutes",
+            {"action": "book", "date": day(1), "time": "15:00", "minutes": 45},
+        )
+        self.assertIn("T15:45", proposal["proposal"]["arguments"]["ends_at"])
+        self.assertEqual(self.approve()["result"]["member_ids"], ["Rahul"])
+
     # QA-01 (P0): cancel/move without a resolvable target silently used the last booking
     def test_cancel_by_time_targets_meeting_at_that_time(self):
         self.book("Alpha", day(1), "15:00")

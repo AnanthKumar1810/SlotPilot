@@ -301,6 +301,7 @@ export function handsFree({
       ) ||
         (!access &&
           !phraseText &&
+          !decision(text, currentProposal()?.approval?.tool) &&
           !/^(?:(?:please|can you|could you|i want to|i need to|let s|actually|no) )?(?:book|schedule|arrange|set up|find|list|show|what|move|cancel|make|reject|approve|yes|yeah|yep|no|confirm|go ahead|avunu|first|second|third|the first|the second|the third|choose|pick|call|rahul|priya|with|i said|i meant|today|tomorrow|at|for|half|an hour|one|fifteen|thirty|forty|sixty|morning|afternoon|evening|repu|\d+)\b/i.test(
             words.replace(/^right (?=(?:book|schedule|list|find)\b)/, ""),
           ) &&

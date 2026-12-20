@@ -214,3 +214,14 @@ test("soft continued words after loud approve cannot cause a clipped approval", 
   await delay(700);
   assert.equal(h.actions.includes("approve"), false, h.diagnostic());
 });
+
+for (const phrase of ["I am approving", "Accepted."]) {
+  test("hands-free sends one terminal decision for " + phrase, async (t) => {
+    const h = await run(t);
+    h.clip(phrase);
+    await delay(50);
+    h.pending[0](phrase);
+    await delay(1150);
+    assert.deepEqual(h.actions, ["approve"], h.diagnostic());
+  });
+}
