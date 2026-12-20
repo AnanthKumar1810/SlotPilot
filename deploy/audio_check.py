@@ -66,6 +66,19 @@ async def scenario(client, lang, prompts):
 
     start = local(args, "starts_at")
     end = local(args, "ends_at")
+    print(
+        "AudioCheck",
+        lang,
+        "proposal",
+        start.isoformat(),
+        "duration",
+        str(end - start),
+        "Rahul only",
+        set(args["member_ids"]) == {RAHUL},
+        "second",
+        local(slots[1], "starts_at").isoformat(),
+        flush=True,
+    )
     require(
         set(args["member_ids"]) == {RAHUL}
         and start.date() == datetime.now(IST).date() + timedelta(days=1)
@@ -74,7 +87,7 @@ async def scenario(client, lang, prompts):
         and all(local(args, k) == local(slots[1], k) for k in ("starts_at", "ends_at")),
         "Unexpected proposal",
     )
-    approval = await spoken(client, "Approve change.", lang + " approval")
+    approval = await spoken(client, "Approve the change.", lang + " approval")
     require(
         re.fullmatch(r"approve (?:the )?change[.!]?", approval.strip(), re.IGNORECASE),
         "Approval not recognized",
@@ -126,7 +139,11 @@ async def run(client, mode):
             "Half an hour.",
             "Second one.",
         ),
-        "Telugu": ("రేపు మధ్యాహ్నం రాహుల్ తో అరగంట మీటింగ్ పెట్టు.", "అరగంట.", "రెండోది."),
+        "Telugu": (
+            "రేపు మధ్యాహ్నం రాహుల్ తో ముప్పై నిమిషాల మీటింగ్ కోసం ఖాళీ సమయాలు చూపించు.",
+            "అరగంట.",
+            "రెండో స్లాట్ బుక్ చెయ్యి.",
+        ),
     }
     for lang, prompts in cases.items():
         if mode == "telugu" and lang == "English":
