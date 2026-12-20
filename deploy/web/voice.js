@@ -8,6 +8,9 @@ async function wav(blob) {
   source.connect(mix.destination);
   source.start();
   const samples = (await mix.startRendering()).getChannelData(0);
+  return pcmWav(samples);
+}
+export function pcmWav(samples) {
   const bytes = samples.length * 2;
   const view = new DataView(new ArrayBuffer(44 + bytes));
   const tag = (offset, s) =>
@@ -38,13 +41,14 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   modal(
     "Voice input",
-    `<p>Use a synthetic meeting request. Review the transcript before sending. Your browser may process speech using its online service.</p>
- <label class="line">Language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
- <div class="actionbox">
+    `<div class="actionbox">
  <strong>Hands-free · “Hey SlotPilot”</strong>
- <p>The mic stays on in standby. Your browser may process speech online. After 20 seconds of silence, say the wake phrase again. Requests send automatically after a short pause. Speak over a reply to interrupt it. ${token ? "Gnani receives the reply text for speech playback." : "Demo replies use your browser voice. Connect live for Gnani."} Say “Approve change” only after reviewing a proposal.</p>
+ <p>Wait for Standby, then say “Hey SlotPilot, schedule a meeting with Rahul.” Pause to send. Speak to interrupt. After 20 seconds of silence, say the wake phrase again.</p>
+ <label class="line">Recognition <select id="engine" class="outline"><option value="local">On device · English</option><option value="browser">Browser speech</option></select></label>
+ <p id="engine-note"></p>
  <button id="hands-free" class="primary">Enable hands-free</button>
  </div>
+ <label class="line">Browser language <select class="outline" id="language"><option value="en-IN">English (India)</option><option value="te-IN">Telugu</option></select></label>
  <button id="record" class="outline">Start listening</button>
  <p id="status" role="status"></p>
  <details><summary>Gnani · Telugu-English</summary><p>Connect live to record up to 25 seconds or choose a WAV up to 30 seconds. Only Transcribe sends audio to Gnani. Use synthetic data.</p><button id="capture" class="outline">Record clip</button><input type="file" accept=".wav,audio/wav" aria-label="Choose WAV recording"><audio id="preview" style="width:100%" controls hidden></audio><button id="upload" class="outline">Transcribe</button></details>
@@ -80,12 +84,25 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
     }
   }
   function lock(busy) {
-    el("hands-free").disabled = busy || !Speech;
+    const local = el("engine").value === "local";
+    el("hands-free").disabled =
+      busy ||
+      (local
+        ? !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode
+        : !Speech);
+    el("engine-note").textContent = local
+      ? "First use downloads about 47 MB. Wake detection runs locally. " +
+        (token
+          ? "Active speech goes to Gnani for English and Telugu. Replies use Gnani."
+          : "Demo uses sample events and your device’s voice. Connect live for real bookings.")
+      : "Your browser may process speech online, including in standby.";
+    el("engine").disabled = busy;
     record.disabled = busy || !Speech;
     capture.disabled = busy || !supported || !token;
     upload.disabled = input.disabled = busy || !token;
   }
   lock(false);
+  el("engine").onchange = () => lock(false);
   input.onchange = () => {
     error.textContent = "";
     select(input.files[0]);
@@ -147,13 +164,12 @@ export function voiceDialog({ modal, dlg, content, token, prompt, listener }) {
 
   if (!Speech) {
     record.disabled = true;
-    status.textContent =
-      "Microphone recognition is unavailable in this browser. Try Chrome or Edge.";
+    status.textContent = "Browser dictation unavailable. Use on-device mode.";
   }
   el("hands-free").onclick = () => {
     const language = el("language").value;
     dlg.close();
-    listener.start(language, token);
+    listener.start(language, token, el("engine").value);
   };
   record.onclick = () => {
     if (active) {

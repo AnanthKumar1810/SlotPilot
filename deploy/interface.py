@@ -21,10 +21,33 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self'; media-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     ),
 }
+
+
+# Vosk uses dynamic code generation in its isolated decoder worker.
+DECODER_HEADERS = HEADERS | {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src blob: 'unsafe-eval'; worker-src blob:; "
+        "connect-src https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js "
+        "https://ccoreilly.github.io/vosk-browser/models/; frame-ancestors 'none'"
+    )
+}
+
+
+async def decoder(request: Request):
+    return FileResponse(WEB / "decoder.js", headers=DECODER_HEADERS)
+
+
+async def offline_voice(request: Request):
+    headers = DECODER_HEADERS | {
+        "Content-Security-Policy": (
+            "default-src 'none'; script-src blob:; connect-src https://cdn.jsdelivr.net/npm/mespeak@2.0.2/; frame-ancestors 'none'"
+        )
+    }
+    return FileResponse(WEB / "offline-voice.js", headers=headers)
 
 
 async def home(request: Request):
@@ -117,6 +140,8 @@ async def voice(request: Request):
 
 routes = [
     Route("/", home),
+    Route("/assets/decoder.js", decoder),
+    Route("/assets/offline-voice.js", offline_voice),
     Route("/review/speak", speak, methods=["POST"]),
     Route("/review/voice", voice, methods=["POST"]),
     Mount("/assets", app=StaticFiles(directory=WEB)),

@@ -123,6 +123,77 @@ export function simulate(p, { events, draft, slots, pending, day }) {
       ? propose(e, "cancel_appointment")
       : clarify("Select a meeting on the calendar to cancel it.");
   }
+  // Hold the guest and time across the same short spoken turns as live chat.
+  const clean = text
+    .trim()
+    .replace(/[.?!]+$/, "")
+    .replace(/a\.m\b/g, "am")
+    .replace(/p\.m\b/g, "pm")
+    .replace(/\b([ap]) m\b/g, "$1m")
+    .replace(
+      /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?=[ap]m\b)/g,
+      (_, word) =>
+        String(
+          1 +
+            "one two three four five six seven eight nine ten eleven twelve"
+              .split(" ")
+              .indexOf(word),
+        ) + " ",
+    );
+  const meeting = clean.match(
+    /^(?:please )?(?:schedule|set up|book|arrange) (?:a )?(?:meeting|call) with (rahul|priya)(?: and (rahul|priya))?(?= |$)/,
+  );
+  if (meeting || draft.meeting) {
+    if (meeting)
+      draft.meeting = {
+        people: [meeting[1], meeting[2]]
+          .filter(Boolean)
+          .map((n) => (n === "rahul" ? "Rahul" : "Priya")),
+      };
+    const info = draft.meeting;
+    if (/\btomorrow\b/.test(clean)) info.day = tomorrow;
+    if (/\btoday\b/.test(clean)) info.day = day;
+    const clock = clean.match(/\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm)\b/);
+    if (clock)
+      info.hour =
+        (Number(clock[1]) % 12) +
+        (clock[3] === "pm" ? 12 : 0) +
+        Number(clock[2] || 0) / 60;
+    if (/\b(morning|afternoon|evening)\b/.test(clean))
+      info.window = clean.includes("morning")
+        ? 9
+        : clean.includes("afternoon")
+          ? 12
+          : 17;
+    const duration = clean.match(
+      /\b(\d+|thirty|fifteen|forty five|sixty)\s*[- ]?minutes?\b/,
+    );
+    if (duration)
+      info.minutes =
+        Number(duration[1]) ||
+        { thirty: 30, fifteen: 15, "forty five": 45, sixty: 60 }[duration[1]];
+    if (/half (?:an )?hour/.test(clean)) info.minutes = 30;
+    else if (/(?:an|one|1) hour/.test(clean)) info.minutes = 60;
+    const who = info.people.join(" and ");
+    if (!info.day)
+      return clarify(
+        "When should I schedule the meeting with " +
+          who +
+          "? Try tomorrow at 3 PM for 30 minutes.",
+      );
+    if (info.hour == null && !info.window)
+      return clarify("What time should I look for?");
+    if (!info.minutes || info.minutes > 240)
+      return clarify("How long should the meeting with " + who + " be?");
+    delete draft.meeting;
+    const base = { title: "Meeting with " + who, member_ids: info.people };
+    if (info.hour == null)
+      return options(base, info.day + info.window * H, info.minutes * 60000);
+    return propose({
+      ...base,
+      ...span(info.day, info.hour, info.minutes / 60),
+    });
+  }
   if (text.includes("repu")) {
     draft.waiting = true;
     return clarify("How long should the meeting with Rahul be?");

@@ -1,3 +1,4 @@
+import { localMic } from "./local.js";
 import { speaker } from "./playback.js";
 // Keep pre-wake conversation out of the chat. Recovered text cannot approve changes.
 const wake =
@@ -5,6 +6,33 @@ const wake =
 const silence = 20000;
 
 export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
+  let device,
+    engine,
+    access,
+    note = "",
+    noteTimer;
+  function setupDevice() {
+    if (engine !== "local") return;
+    note = "Starting mic…";
+    device = localMic({
+      token: access,
+      awake,
+      wake,
+      status(text, ms) {
+        clearTimeout(noteTimer);
+        note = text;
+        if (ms)
+          noteTimer = setTimeout(() => {
+            note = "";
+            paint();
+          }, ms);
+        paint();
+      },
+      failure: (msg) => stop(msg),
+      meter: (level) =>
+        bar.style.setProperty("--level", Math.min(1, level * 12).toFixed(2)),
+    });
+  }
   let mic, deadline, retry, ticker, lang, prefix, prefixTime, failures;
   let playback,
     echoUntil = 0,
@@ -77,6 +105,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     }
   }
   function settle(delay = 2600) {
+    if (device) return;
     clearTimeout(stableTimer);
     stableTimer = setTimeout(() => {
       if (!interim || !lastPartial) return;
@@ -118,6 +147,11 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     paint();
   }
   function stop(message) {
+    device?.close();
+    device = null;
+    access = null;
+    note = "";
+    clearTimeout(noteTimer);
     clearPartial();
     fallback = false;
     playback?.abort();
@@ -148,6 +182,10 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   }
   function paint() {
     if (sending || playback) return;
+    if (note) {
+      label.textContent = note;
+      return;
+    }
     if (previewWake && performance.now() >= previewUntil) discard();
     if (!awake() && !previewWake && (phraseText || interim) && !endTimer)
       discard();
@@ -233,7 +271,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   }
   function schedule() {
     if (phraseText && !interim && !endTimer)
-      endTimer = setTimeout(finish, 1300);
+      endTimer = setTimeout(finish, device ? 300 : 1300);
   }
   async function finish() {
     endTimer = 0;
@@ -283,7 +321,10 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
     if (turn) stop("Hands-free stopped for typing.");
   });
   function listen() {
-    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const Speech =
+      device?.Recognizer ||
+      window.SpeechRecognition ||
+      window.webkitSpeechRecognition;
     const started = performance.now();
     try {
       const rec = (mic = new Speech());
@@ -389,6 +430,21 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       stop("Cannot start hands-free mode in this browser.");
     }
   }
+  label.onclick = () => {
+    if (
+      !turn ||
+      sending ||
+      playback ||
+      awake() ||
+      previewWake ||
+      (note && !note.startsWith("Wake phrase missed"))
+    )
+      return;
+    clearTimeout(noteTimer);
+    note = prefix = "";
+    cycle = {};
+    extend();
+  };
   stopButton.onclick = () => stop();
   document.addEventListener("visibilitychange", () => {
     if (!turn) return;
@@ -404,6 +460,9 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       last?.abort();
       if (!sending) discard();
       sending = false;
+      device?.close();
+      device = null;
+      clearTimeout(noteTimer);
       deadline = 0;
       bar.classList.remove("awake");
       label.textContent = "Mic paused";
@@ -412,6 +471,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
       turn = new AbortController();
       reconnecting = false;
       paint();
+      setupDevice();
       ticker = setInterval(paint, 200);
       listen();
     }
@@ -419,17 +479,20 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   window.addEventListener("pagehide", () => stop());
   return {
     stop,
-    start(language, token) {
+    start(language, token, selected) {
       stop();
       if (prompt.value.trim())
         return toast("Send or clear your draft before enabling hands-free.");
       turn = new AbortController();
+      engine = selected;
+      access = token;
       output = speaker(token, toast);
       lang = language;
       deadline = failures = prefixTime = 0;
       prefix = "";
       bar.hidden = false;
       paint();
+      setupDevice();
       ticker = setInterval(paint, 200);
       listen();
     },

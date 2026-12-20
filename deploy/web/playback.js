@@ -1,8 +1,8 @@
 // Unlock audio on the initial button press, before asynchronous chat replies.
 export function speaker(token, toast) {
-  let context, source, utterance;
+  let context, source, utterance, localVoice;
   const Audio = window.AudioContext || window.webkitAudioContext;
-  if (token && Audio) {
+  if (Audio) {
     try {
       context = new Audio();
       context.resume().catch(() => {});
@@ -34,34 +34,54 @@ export function speaker(token, toast) {
           redirect: "error",
         });
         if (!response.ok) throw Error();
-        const buffer = await context.decodeAudioData(
-          await response.arrayBuffer(),
-        );
-        if (signal.aborted) return;
-        if (context.state !== "running") throw Error();
-        source = context.createBufferSource();
-        source.buffer = buffer;
-        source.connect(context.destination);
-        await new Promise((resolve, reject) => {
-          source.onended = resolve;
-          source.start();
-        });
-        source = null;
+        await playBytes(await response.arrayBuffer(), signal);
         return;
       } catch {
         if (signal.aborted) return;
         toast("Gnani playback unavailable. Trying browser voice.");
       }
     }
-    if (!window.speechSynthesis) throw Error();
-    await new Promise((resolve, reject) => {
-      utterance = new SpeechSynthesisUtterance(cleaned);
-      utterance.lang = /[\u0C00-\u0C7F]/u.test(cleaned) ? "te-IN" : "en-IN";
-      utterance.onend = resolve;
-      utterance.onerror = reject;
-      window.speechSynthesis.speak(utterance);
+    try {
+      if (!window.speechSynthesis) throw Error();
+      await new Promise((resolve, reject) => {
+        utterance = new SpeechSynthesisUtterance(cleaned);
+        utterance.lang = /[\u0C00-\u0C7F]/u.test(cleaned) ? "te-IN" : "en-IN";
+        utterance.onend = resolve;
+        utterance.onerror = reject;
+        window.speechSynthesis.speak(utterance);
+      });
+      utterance = null;
+    } catch {
+      if (signal.aborted) return;
+      utterance = null;
+      if (!context) throw Error();
+      localVoice ??= new Worker("/assets/offline-voice.js");
+      const bytes = await new Promise((resolve, reject) => {
+        const id = crypto.randomUUID();
+        localVoice.onerror = reject;
+        localVoice.onmessage = ({ data }) => {
+          if (data.id === id)
+            data.error ? reject(Error()) : resolve(data.audio.buffer);
+        };
+        localVoice.postMessage({ text: cleaned, id });
+      });
+      await playBytes(bytes, signal);
+    }
+  }
+  async function playBytes(bytes, signal) {
+    if (signal.aborted) return;
+    const buffer = await context.decodeAudioData(bytes);
+    if (signal.aborted) return;
+    if (context.state !== "running") throw Error();
+    const playing = context.createBufferSource();
+    source = playing;
+    playing.buffer = buffer;
+    playing.connect(context.destination);
+    await new Promise((resolve) => {
+      playing.onended = resolve;
+      playing.start();
     });
-    utterance = null;
+    if (source === playing) source = null;
   }
   return {
     async play(text, signal) {
@@ -81,6 +101,7 @@ export function speaker(token, toast) {
     },
     close() {
       cancel();
+      localVoice?.terminate();
       context?.close().catch(() => {});
     },
   };

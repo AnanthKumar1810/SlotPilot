@@ -38,6 +38,7 @@ with sync_playwright() as w:
     page.clock.install()
     page.goto("https://review.test/")
     page.click("#voice")
+    page.select_option("#engine", "browser")
     page.click("#hands-free")
     page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
     run = page.evaluate
@@ -156,6 +157,7 @@ with sync_playwright() as w:
     page.clock.resume()
     page.fill("#prompt", "")
     page.click("#voice")
+    page.select_option("#engine", "browser")
     page.click("#hands-free")
     run("current.onerror({error:'not-allowed'})")
     assert page.locator("#wake-bar").is_hidden()
