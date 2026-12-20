@@ -15,6 +15,11 @@ def initialize(db):
         expires_at timestamptz NOT NULL,
         events jsonb NOT NULL CHECK (jsonb_typeof(events) = 'array')
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS public.slotpilot_memory (
+        owner text PRIMARY KEY, version bigint NOT NULL DEFAULT 1,
+        expires_at timestamptz NOT NULL, state jsonb NOT NULL
+    )""")
+    db.execute("DELETE FROM public.slotpilot_memory WHERE expires_at <= now()")
     db.execute("DELETE FROM public.reviewer_calendars WHERE expires_at <= now()")
 
 
@@ -64,4 +69,5 @@ async def save(uid, previous, events):
 
 
 async def prune():
+    await query("DELETE FROM public.slotpilot_memory WHERE expires_at <= now()")
     await query("DELETE FROM public.reviewer_calendars WHERE expires_at <= now()")

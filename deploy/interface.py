@@ -182,6 +182,7 @@ async def transcribe_clip(request: Request):
 
 routes = [
     Route("/review/guest", guest.create, methods=["POST"]),
+    Route("/review/guest/memory", guest.manage_memory, methods=["POST"]),
     Route("/review/guest/calendar", guest.calendar),
     Route("/review/guest/chat", guest.chat, methods=["POST"]),
     Route("/", home),

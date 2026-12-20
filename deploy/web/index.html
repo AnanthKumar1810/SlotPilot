@@ -39,6 +39,7 @@
         <div class="bar">
           <span class="spark"><i data-i="spark"></i></span>
           <h2>Scheduling assistant</h2>
+          <button hidden id="memory" class="chip">Memory</button>
           <button
             class="icon"
             title="New conversation"
@@ -52,8 +53,14 @@
         <div class="bottom">
           <form id="composer">
             <div id="wake-bar" hidden>
-              <span class="sound" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-              <button type="button" id="wake-label" title="Tap to wake"></button>
+              <span class="sound" aria-hidden="true"
+                ><i></i><i></i><i></i><i></i><i></i
+              ></span>
+              <button
+                type="button"
+                id="wake-label"
+                title="Tap to wake"
+              ></button>
               <button type="button" id="wake-stop">Stop mic</button>
             </div>
             <textarea

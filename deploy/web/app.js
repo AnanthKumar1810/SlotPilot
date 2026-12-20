@@ -368,6 +368,9 @@ setInterval(() => {
   if (!document.hidden && !busy) refresh();
 }, 60000);
 function toggle(key, rows) {
+  saved = false;
+  historyItems = [];
+  $("memory").hidden = true;
   token = key;
   serial++;
   events = rows;
@@ -729,9 +732,9 @@ async function send(raw, approval = null, voice = false) {
           payload,
         )
       : simulate(payload, { events, draft, slots, pending, day: today() });
-    if (guestMode() && r.remaining)
-      $("hint").textContent =
-        `Resets on reload · ${r.remaining.chat} turns · ${r.remaining.voice} voice inputs left`;
+    if (guestMode() && r.remaining) memoryHint(r.remaining);
+    if (saved && r.exchange)
+      historyItems = [...historyItems, r.exchange].slice(-100);
     session = r.session_id;
     wait.remove();
     logs.unshift({
@@ -796,6 +799,151 @@ prompt.onkeydown = (e) => {
 $("voice").onclick = () =>
   voiceDialog({ modal, dlg, content, token, prompt, listener });
 
+let saved = false,
+  preferences = {},
+  historyItems = [];
+function memoryHint(left) {
+  $("hint").textContent =
+    (saved ? "Saved · 30 days" : "Resets on reload") +
+    " · " +
+    left.chat +
+    " turns · " +
+    left.voice +
+    " voice inputs left";
+}
+function describeMemory(item) {
+  const e = item.meeting;
+  return (
+    esc(item.reply) +
+    (e?.starts_at
+      ? "<br><strong>" +
+        esc(e.title) +
+        "</strong><br>" +
+        esc(pretty(e)) +
+        "<br>" +
+        esc(guests(e).join(", "))
+      : "")
+  );
+}
+function restoreMemory(data) {
+  saved = data.memory;
+  preferences = data.preferences || {};
+  historyItems = data.history || [];
+  $("memory").hidden = !data.can_save;
+  $("memory").textContent = saved ? "Memory on" : "Memory";
+  if (!saved) return;
+  $("mode").textContent = "Saved calendar";
+  memoryHint(data.remaining);
+  session = data.session_id;
+  if (!session) return;
+  thread.className = "";
+  thread.replaceChildren();
+  const current = historyItems.filter((h) => h.conversation === session);
+  for (const [i, item] of current.entries()) {
+    append("bubble user", esc(item.user));
+    if (i === current.length - 1 && data.pending) {
+      const p = data.pending;
+      if (
+        p.approval.tool !== "cancel_appointment" &&
+        parse(p.approval.arguments.starts_at) <= Date.now()
+      )
+        append(
+          "bubble",
+          "That proposed time has passed. Please choose another time.",
+        );
+      else
+        reply(
+          {
+            status: "confirm",
+            proposal: p.approval,
+            request_id: p.request_id,
+            session_id: session,
+          },
+          p.message,
+        );
+    } else append("bubble", describeMemory(item));
+  }
+  if (data.slots?.length && !data.pending)
+    reply(
+      {
+        status: "completed",
+        message: "Available times from your last request",
+        result: { slots: data.slots },
+      },
+      "",
+    );
+  thread.scrollTop = thread.scrollHeight;
+}
+$("memory").onclick = () => {
+  if (busy) return toast("Wait for the current request to finish.");
+  const history = historyItems
+    .slice()
+    .reverse()
+    .map(
+      (item) =>
+        "<article><small>" +
+        esc(
+          new Date(item.at).toLocaleString("en-IN", {
+            timeZone: "Asia/Kolkata",
+          }),
+        ) +
+        " IST</small><p>" +
+        esc(item.user) +
+        "</p>" +
+        describeMemory(item) +
+        "</article>",
+    )
+    .join("");
+  modal(
+    saved ? "Saved memory" : "Remember this calendar",
+    `
+ <p>${saved ? "This browser can reopen your saved calendar." : "Save this calendar, attendees, proposals, settings and up to 100 recent exchanges for 30 days on the server. Anyone using this browser profile can reopen them. Use fictional details only."}</p>
+ <p>Relevant context goes to Gemini. Memory does not save audio. Clearing browser cookies removes access. Use Clear memory to delete the saved data.</p>
+ <form id="memory-form">
+ <label>Default length in minutes · 0 to ask each time<input type="number" id="pref-duration" min="0" max="480" required value="${preferences.minutes ?? 0}"></label>
+ <div class="hours"><label>Suggest from (IST)<input required type="number" id="pref-start" min="0" max="23" value="${preferences.start ?? 8}"></label>
+ <label>Until (IST, 24h)<input required type="number" id="pref-end" min="1" max="24" value="${preferences.end ?? 21}"></label></div>
+ <p id="memory-error" role="alert" class="error"></p>
+ <div class="actions"><button class="primary">${saved ? "Save preferences" : "Enable memory"}</button>
+ ${saved ? '<button type="button" class="outline" id="forget">Clear memory</button>' : ""}</div>
+ </form>
+ ${saved ? '<details class="recall"><summary>Recent history (' + historyItems.length + ")</summary>" + (history || "Your next exchange will appear here.") + "</details>" : ""}`,
+  );
+  const submit = async (action) => {
+    if (busy) return;
+    busy = true;
+    const form = $("memory-form");
+    form.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try {
+      await request("/review/guest/memory", {
+        action,
+        minutes: Number($("pref-duration").value),
+        start: Number($("pref-start").value),
+        end: Number($("pref-end").value),
+      });
+      location.reload();
+    } catch (e) {
+      if (form.isConnected) {
+        $("memory-error").textContent = e.message;
+        form.querySelectorAll("button").forEach((b) => (b.disabled = false));
+      } else toast(e.message);
+    } finally {
+      busy = false;
+    }
+  };
+  $("memory-form").onsubmit = (e) => {
+    e.preventDefault();
+    submit("save");
+  };
+  if (saved)
+    $("forget").onclick = () => {
+      $("memory-error").textContent =
+        "Delete this saved calendar, history, preferences and pending changes permanently? Your organizer calendar is unaffected.";
+      $("forget").textContent = "Delete saved data";
+      $("forget").onclick = () => submit("clear");
+    };
+};
+
 async function startWorkspace() {
   const controls = [
     prompt,
@@ -818,12 +966,21 @@ async function startWorkspace() {
     if (!data.access?.startsWith("guest.") || !Array.isArray(data.events))
       throw Error();
     toggle(data.access, data.events);
+    restoreMemory(data);
     const current = data.access;
     setTimeout(() => {
       if (token !== current) return;
       listener.stop();
-      $("mode").textContent = "Guest expired";
-      $("hint").textContent = "Reload to start a new guest calendar.";
+      if (saved) {
+        $("mode").textContent = "Session ended";
+        $("hint").textContent = "Reload to resume saved memory.";
+        $("memory").hidden = true;
+        historyItems = [];
+        dlg.close();
+      } else {
+        $("mode").textContent = "Guest expired";
+        $("hint").textContent = "Reload to start a new guest calendar.";
+      }
       events = [];
       thread.replaceChildren();
       logs = [];
@@ -832,7 +989,11 @@ async function startWorkspace() {
       pending = null;
       slots = [];
       renderCalendar();
-      toast("Guest session expired. Reload to start again.");
+      toast(
+        saved
+          ? "Reload to resume your saved calendar."
+          : "Guest session expired. Reload to start again.",
+      );
     }, data.expires_in * 1000);
   } catch {
     toggle("", sample(today()));
