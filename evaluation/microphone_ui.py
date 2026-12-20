@@ -66,9 +66,12 @@ def run():
         page.locator("#thread").get_by_text(
             "Meeting with Rahul", exact=True
         ).first.wait_for(timeout=125000)
-        page.wait_for_function(
-            "played.length===2 && played[1].elapsed>0", timeout=30000
-        )
+        for _ in range(300):
+            if page.evaluate("played.length===2 && played[1].elapsed>0"):
+                break
+            page.wait_for_timeout(100)
+        else:
+            raise AssertionError("Second spoken reply did not finish")
         turns = page.evaluate("played")
         words = page.evaluate("[...words]")
         print(words, turns)
@@ -76,10 +79,7 @@ def run():
         assert any(w.startswith("tomorrow") and "minutes" not in w for w in words)
         assert turns[0]["elapsed"] < turns[0]["duration"] - 0.2
         assert "3:30 PM" in page.inner_text("#thread")
-        page.wait_for_function(
-            "document.querySelector('#wake-label').innerText.includes('Standby')",
-            timeout=24000,
-        )
+        page.locator("#wake-label").filter(has_text="Standby").wait_for(timeout=24000)
         page.click("#wake-stop")
         browser.close()
 
