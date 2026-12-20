@@ -48,3 +48,35 @@ export function spokenWhen(e, te = false) {
     b.m
   );
 }
+
+// Read one short calendar item; keep the full list visible instead of letting
+// the playback character limit cut a long response mid-sentence.
+export function spokenCalendarSummary(events, te = false) {
+  const count = events.length;
+  if (!count) return te ? "సమావేశాలు లేవు." : "No meetings found.";
+  const first = events[0], start = new Date(first.starts_at);
+  const locale = te ? "te-IN" : "en-US";
+  const title = String(first.title ?? "").replace(/\s+/gu, " ").trim();
+  let preview = "";
+  let chars = 0;
+  for (const { segment } of new Intl.Segmenter(locale).segment(title)) {
+    if (chars === 36 || preview.length + segment.length > 72) break;
+    preview += segment;
+    chars++;
+  }
+  const display = preview && preview !== title ? preview.trimEnd() + "…" : preview;
+  const name = display || (te ? "సమావేశం" : "Meeting");
+  const when = Number.isNaN(+start) ? "" : start.toLocaleString(locale, {
+    ...zone, weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit",
+  });
+  const detail = name + (when ? ", " + when : "");
+  if (te) {
+    return count === 1
+      ? "ఒక సమావేశం: " + detail + "."
+      : count + " సమావేశాలు. మొదటిది: " + detail + ". మిగతావి తెరపై చూడండి.";
+  }
+  return count === 1
+    ? "One meeting: " + detail + "."
+    : count + " meetings. First: " + detail + ". See the rest on screen.";
+}

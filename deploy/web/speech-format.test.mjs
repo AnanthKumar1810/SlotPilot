@@ -1,7 +1,7 @@
 // node --test deploy/web/speech-format.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isDangling, endOfTurnDelay, spokenWhen } from "./speech-format.js";
+import { isDangling, endOfTurnDelay, spokenCalendarSummary, spokenWhen } from "./speech-format.js";
 
 test("unfinished utterances are held open", () => {
   for (const t of [
@@ -52,4 +52,29 @@ test("Telugu time and overnight dates are spoken", () => {
 test("wait for corrections or an unfinished guest addition in both languages", () => {
   for (const text of ["yes but", "wait, add", "Priya kuda", "ప్రియ కూడా"])
     assert.equal(endOfTurnDelay(text,true),3000);
+});
+
+test("ten long entries produce a concise, complete English or Telugu reply", () => {
+  for (const te of [false, true]) {
+    const first = te ? "మొదటి సమావేశం " : "First meeting ";
+    const list = Array.from({ length: 10 }, (_, i) => ({
+      title: i === 0 ? first + (te ? "పరీక్ష ".repeat(18) : "Planning ".repeat(15)) : "UNSPOKEN " + i,
+      starts_at: "2026-12-21T15:00:00+05:30",
+    }));
+    const reply = spokenCalendarSummary(list, te);
+    assert.ok(reply.length < 200);
+    assert.match(reply, /^10 /);
+    assert.ok(reply.includes(first.trim()));
+    assert.doesNotMatch(reply, /UNSPOKEN/);
+    assert.match(reply, te ? /మిగతావి తెరపై చూడండి\.$/u : /See the rest on screen\.$/);
+  }
+});
+
+test("zero or one calendar entry never references other meetings", () => {
+  for (const te of [false, true]) {
+    const tail = /rest on screen|మిగతావి/u;
+    assert.doesNotMatch(spokenCalendarSummary([], te), tail);
+    assert.doesNotMatch(spokenCalendarSummary([{title: "Review"}], te), tail);
+    assert.match(spokenCalendarSummary([{title: "Review"}], te), /Review/);
+  }
 });

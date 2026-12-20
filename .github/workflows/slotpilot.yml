@@ -130,3 +130,44 @@ jobs:
         with:
           name: gateway-results
           path: gateway-*.json
+  conversation-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: slotpilot_test
+          POSTGRES_PASSWORD: local_matrix_only
+          POSTGRES_DB: slotpilot_release_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U slotpilot_test -d slotpilot_release_test"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://slotpilot_test:local_matrix_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/slotpilot_release_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt
+      - name: Run all 300 conversation cases on PostgreSQL
+        run: |
+          set -o pipefail
+          python -m deploy.conversation_matrix | tee conversation-matrix.log
+      - name: Run guest regressions and spoken-reply tests
+        run: |
+          python -m unittest deploy.test_guest_regressions
+          node --test deploy/web/*.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conversation-matrix-results
+          path: conversation-matrix.log

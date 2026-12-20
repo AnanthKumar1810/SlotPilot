@@ -7,7 +7,7 @@ import { sample, simulate } from "./demo.js";
 import { handsFree } from "./wake.js";
 import { voiceDialog } from "./voice.js";
 import { decision, voiceDecision } from "./decision.js";
-import { spokenWhen } from "./speech-format.js";
+import { spokenCalendarSummary, spokenWhen } from "./speech-format.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -718,18 +718,7 @@ async function converse(message, cycle, recovered) {
     );
   }
   const list = r.result?.appointments;
-  if (list?.length)
-    return (
-      r.message +
-      " " +
-      list
-        .slice(0, 3)
-        .map((e) => e.title + ", " + when(e))
-        .join(". ") +
-      (list.length > 3
-        ? ". And " + (list.length - 3) + " more on screen."
-        : ".")
-    );
+  if (Array.isArray(list)) return spokenCalendarSummary(list, te);
   return r.message || "Done.";
 }
 async function send(raw, approval = null, voice = false) {
