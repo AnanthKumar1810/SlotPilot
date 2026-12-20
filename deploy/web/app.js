@@ -1,6 +1,7 @@
 import { sample, simulate } from "./demo.js";
 import { handsFree } from "./wake.js";
 import { voiceDialog } from "./voice.js";
+import { spokenWhen } from "./speech-format.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -315,7 +316,9 @@ async function request(path, body, key = token) {
   });
   if (!response.ok && key.startsWith("guest.")) {
     const reason = await response.json().catch(() => ({}));
-    throw Error(reason.detail || "Guest service unavailable.");
+    const failure = Error(reason.detail || "Guest service unavailable.");
+    failure.status = response.status;
+    throw failure;
   }
   if (!response.ok)
     throw Error(
@@ -492,7 +495,7 @@ function reply(r, message) {
     append(
       "bubble",
       esc(
-        r.status === "conflict" && slots.length
+        r.language !== "te-IN" && r.status === "conflict" && slots.length
           ? "That time overlaps another meeting. The first open alternative starts at " +
               pretty(slots[0]) +
               "."
@@ -583,7 +586,7 @@ async function converse(message, cycle, recovered) {
     .replace(/\s+/g, " ")
     .trim();
   const approve =
-    /^(?:approve (?:the )?change|మార్పును ఆమోదించు|maa?rpunu aa?modinchu)$/.test(
+    /^(?:approve (?:the )?change|yes confirm|confirm the change|మార్పును ఆమోదించు|maa?rpunu aa?modinchu)$/.test(
       words,
     );
   const vague =
@@ -621,6 +624,8 @@ async function converse(message, cycle, recovered) {
     return guestMode()
       ? "Check the error in chat before retrying."
       : "I couldn't complete the request. Please check your calendar before trying again.";
+  const te = r.language === "te-IN";
+  const when = (e) => spokenWhen(e, te);
   if (pending) {
     const a = { ...r.target, ...r.proposal.arguments };
     const action = {
@@ -634,12 +639,15 @@ async function converse(message, cycle, recovered) {
     const guest = a.member_id
       ? " Guest: " + (names[a.member_id] || a.member_id) + "."
       : "";
-    const description =
-      action +
+    const teAction = {book_appointment:"పెట్టాలా", cancel_appointment:"రద్దు చేయాలా", reschedule_appointment:"మార్చాలా"}[r.proposal.tool];
+    if (!a.starts_at || !a.ends_at) return "Please review the full proposal on screen.";
+    const description = te && teAction
+      ? a.title + (people ? ", " + people + " తో" : "") + ", " + when(a) + " " + teAction + "?"
+      : action +
       " " +
       a.title +
       ", " +
-      pretty(a) +
+      when(a) +
       (people ? ", with " + people : "") +
       "." +
       guest;
@@ -652,26 +660,27 @@ async function converse(message, cycle, recovered) {
     )
       return "Please review the full proposal on screen before approving.";
     cycle.proposal = pending;
-    return description + " Say approve the change or reject change.";
+    return description + (te ? " ఆమోదించడానికి మార్పును ఆమోదించు అని చెప్పండి." : " To confirm, say approve the change.");
   }
   if (slots.length) {
+    if (te) return r.message + " " + slots.map(when).join(". ");
     return (
       (r.status === "conflict" ? "That time conflicts. " : "") +
       "Available times. " +
-      slots.map((s, i) => "Option " + (i + 1) + ", " + pretty(s)).join(". ") +
+      slots.map((s, i) => "Option " + (i + 1) + ", " + when(s)).join(". ") +
       ". Which one?"
     );
   }
   const list = r.result?.appointments;
   if (list?.length)
     return (
-      "You have " +
-      list.length +
-      " meetings. " +
+      r.message +
+      " " +
       list
         .slice(0, 3)
-        .map((e) => e.title + ", " + pretty(e))
-        .join(". ")
+        .map((e) => e.title + ", " + when(e))
+        .join(". ") +
+      (list.length > 3 ? ". And " + (list.length - 3) + " more on screen." : ".")
     );
   return r.message || "Done.";
 }
@@ -680,6 +689,7 @@ async function send(raw, approval = null, voice = false) {
   const message = raw.trim();
   if (!message || busy) return;
   if (
+    !voice &&
     !approval &&
     pending &&
     /^(yes|yep|yeah|avunu|confirm|book it|ok confirm|go ahead)[.!]?$/i.test(
@@ -755,7 +765,8 @@ async function send(raw, approval = null, voice = false) {
       esc(err.message) + " Check the calendar before retrying.",
     );
     pending = null;
-    session = null;
+    // Keep the conversation (and its draft) after a transient provider failure.
+    if (![429, 503].includes(err.status)) session = null;
     offers = [];
     await refresh();
   } finally {

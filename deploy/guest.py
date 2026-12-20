@@ -11,13 +11,17 @@ import re
 import secrets
 import time
 from collections import deque
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
+import psycopg
 from starlette.responses import JSONResponse
+
+from . import guest_store
 
 IST = ZoneInfo("Asia/Kolkata")
 TTL = 1800
@@ -25,6 +29,7 @@ LIMITS = {"chat": 30, "voice": 20, "speak": 20, "calendar": 120}
 NO_STORE = {"Cache-Control": "no-store"}
 PREFIX = "guest."
 sessions = {}
+use_database = False  # Enabled by the gateway after successful bootstrap.
 calls = deque()
 starts = deque()
 pool = asyncio.Semaphore(6)
@@ -87,6 +92,9 @@ class Guest:
     busy: bool = False
     recent: list = field(default_factory=list)
     receipts: dict = field(default_factory=dict)
+    telugu: bool = False
+    calendar_id: str = field(default_factory=lambda: str(uuid4()))
+    last: dict | None = None  # meeting created or moved by the latest approval
 
 
 def allow(queue, limit, window, now):
@@ -108,6 +116,11 @@ async def cleanup():
     while True:
         await asyncio.sleep(60)
         prune(time.monotonic())
+        if use_database:
+            try:
+                await guest_store.prune()
+            except psycopg.Error:
+                print("Guest cleanup failed, retrying next minute", flush=True)
 
 
 async def create(request):
@@ -123,7 +136,13 @@ async def create(request):
     if len(sessions) >= 200 or not allow(starts, 40, 60, now):
         return error(429, "Reviewer capacity reached. Please retry later.")
     key = PREFIX + secrets.token_urlsafe(32)
-    g = sessions[key] = Guest(now + TTL)
+    g = Guest(now + TTL)
+    if use_database:
+        try:
+            await guest_store.create(g.calendar_id, g.events, TTL)
+        except psycopg.Error:
+            return error(503, "Guest calendar unavailable.")
+    sessions[key] = g
     return reply(
         {
             "access": key,
@@ -182,12 +201,16 @@ async def calendar(request):
     g = access(request, "calendar")
     if isinstance(g, JSONResponse):
         return g
-    return reply(sorted(g.events, key=lambda e: e["starts_at"]))
+    try:
+        rows = await guest_store.read(g.calendar_id) if use_database else g.events
+    except psycopg.Error:
+        return error(503, "Cannot load your calendar. Please retry.")
+    return reply(sorted(rows, key=lambda e: e["starts_at"]))
 
 
 PROMPT = """Extract one scheduling intent from English, Telugu, or mixed speech.
 Return ONLY one JSON object. Fields: action (book, find, list, move, cancel, clarify),
-title (only when explicitly named, never include the assistant wake phrase), target (exact existing title for move/cancel),
+title (only when explicitly named, never include the assistant wake phrase), target (exact existing title for move/cancel; omit it when the user identifies the meeting only by its time, and give that meeting's date and time as target_date/target_time),
 guests (array of names), date (YYYY-MM-DD), time (HH:MM in 24 hour India time),
 window (morning, afternoon or evening), minutes (positive integer), option (1,2,3),
 question (short clarification only). Omit unknown fields. NEVER invent a date,
@@ -212,7 +235,14 @@ async def plan(g, message):
                         "now": datetime.now(IST).isoformat(),
                         "draft": g.draft,
                         "previous": g.recent[-3:],
-                        "meetings": [e["title"] for e in g.events],
+                        "meetings": [
+                            {
+                                "title": e["title"],
+                                "starts_at": e["starts_at"],
+                                "guests": e.get("member_ids", []),
+                            }
+                            for e in g.events
+                        ],
                         "active": g.active,
                         "request": message,
                     },
@@ -271,8 +301,10 @@ def apply(g, body):
     if verb != "Cancelled":
         g.events.append(row)
         g.active = row["title"]
+        g.last = row
     else:
         g.active = ""
+        g.last = None
         row["cancelled"] = True
     g.draft = {}
     g.slots = []
@@ -294,22 +326,143 @@ def propose(g, tool, args):
     )
 
 
-def decide(g, d):
+WORK_START, WORK_END = 8 * 60, 21 * 60  # suggestions stay within 08:00-21:00 IST
+CORRECTION = re.compile(
+    r"^\s*(?:no[, ]+)?(?:actually|wait|sorry|instead|make (?:that|it)|change (?:that|it)|move (?:that|it))\b",
+    re.IGNORECASE,
+)
+DISCARD = re.compile(
+    r"^\s*(?:no[,.! ]*)?(?:cancel|scrap|forget|drop|discard)\s+(?:that|it|this)\b"
+    r"|changed my mind|never ?mind|don'?t book",
+    re.IGNORECASE,
+)
+
+
+def spoken_time(iso):
+    t = datetime.fromisoformat(iso).astimezone(IST)
+    return t.strftime("%-I:%M %p").replace(":00 ", " ") + " on " + t.strftime("%A")
+
+
+def on_date(e, date):
+    return (
+        datetime.fromisoformat(e["starts_at"]).astimezone(IST).date().isoformat()
+        == date
+    )
+
+
+def at_time(e, date, clock):
+    s = datetime.fromisoformat(e["starts_at"]).astimezone(IST)
+    end = datetime.fromisoformat(e["ends_at"]).astimezone(IST)
+    try:
+        t = datetime.strptime(date + " " + clock, "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+    except ValueError:
+        return False
+    return s <= t < end
+
+
+def resolve(g, data, d, action, message):
+    """Pick exactly one existing meeting, or return a clarification message."""
+    ref_date = d.get("target_date") or (d.get("date") if action == "cancel" else None)
+    ref_time = d.get("target_time") or (d.get("time") if action == "cancel" else None)
+    title = d.get("target") or (d.get("title") if action == "cancel" else None)
+    pool = list(g.events)
+    if ref_time and not ref_date:
+        return None, "Which day is that meeting on?"
+    # A guessed exact calendar title must not resolve an ambiguous guest name.
+    attendees = {
+        name.casefold()
+        for e in pool
+        for name in e.get("member_ids", [])
+        if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message, re.IGNORECASE)
+    }
+    if attendees:
+        pool = [
+            e
+            for e in pool
+            if attendees <= {n.casefold() for n in e.get("member_ids", [])}
+        ]
+    named = title and str(title).casefold() in message.casefold()
+    if title and (named or not attendees):
+        pool = [e for e in pool if e["title"].casefold() == str(title).casefold()]
+    if isinstance(ref_date, str):
+        pool = [e for e in pool if on_date(e, ref_date)]
+        if isinstance(ref_time, str):
+            pool = [e for e in pool if at_time(e, ref_date, ref_time)]
+    if not title and not attendees and not isinstance(ref_date, str):
+        # Never fall back to the last booking silently.
+        return None, "Which meeting? Tell me its title or its day and time."
+    if len(pool) == 1:
+        return pool[0], None
+    if not pool:
+        return None, "I couldn't find that meeting. Which one do you mean?"
+    options = "; ".join(
+        e["title"] + " at " + spoken_time(e["starts_at"])
+        for e in sorted(pool, key=lambda x: x["starts_at"])[:4]
+    )
+    return None, "Which one: " + options + "?"
+
+
+def decide(g, d, message=""):
     action = d.get("action") or g.draft.get("action")
+    now = datetime.now(IST)
     if action == "list":
+        g.draft, g.slots, g.last = {}, [], None
+        rows = sorted(g.events, key=lambda x: x["starts_at"])
+        date = d.get("date")
+        if isinstance(date, str):
+            rows = [e for e in rows if on_date(e, date)]
         return outcome(
             "completed",
-            f"Found {len(g.events)} meetings.",
+            f"Found {len(rows)} meeting{'s' if len(rows) != 1 else ''}"
+            + (
+                " on " + datetime.fromisoformat(date).strftime("%A, %B %-d")
+                if isinstance(date, str)
+                else ""
+            )
+            + ".",
             "list_appointments",
-            result={"appointments": sorted(g.events, key=lambda x: x["starts_at"])},
+            result={"appointments": rows},
         )
-    if action == "clarify" and not g.draft:
+    if (
+        action == "clarify"
+        and not g.draft
+        and not (g.last and CORRECTION.search(message))
+    ):
         return ask("Who should I schedule with, and when?")
+    # A bare time correction right after an approval refers to that meeting.
+    if (
+        action in ("book", "move", "clarify", None)
+        and not any(d.get(k) for k in ("target", "target_date", "target_time"))
+        and g.last
+        and not g.draft
+        and CORRECTION.search(message)
+        and not d.get("title")
+        and not d.get("guests")
+        and (d.get("time") or d.get("date"))
+    ):
+        action = "move"
+        d = dict(d, target=g.last["title"])
+        d.setdefault(
+            "target_date",
+            datetime.fromisoformat(g.last["starts_at"]).date().isoformat(),
+        )
+        d.setdefault(
+            "target_time", datetime.fromisoformat(g.last["starts_at"]).strftime("%H:%M")
+        )
+        d.setdefault("date", d["target_date"])
     data = g.draft.copy()
     for k in ("title", "date", "time", "window", "target"):
         v = d.get(k)
         if isinstance(v, str) and v.strip() and len(v) <= 100 and v.isprintable():
             data[k] = v.strip()
+    # Only keep a title the user actually said; the model may copy a calendar title.
+    if (
+        data.get("title")
+        and action in ("book", "find", None)
+        and data["title"].casefold() not in message.casefold()
+        and data["title"] != g.draft.get("title")
+    ):
+        data.pop("title")
     guests = d.get("guests")
     if (
         isinstance(guests, list)
@@ -333,16 +486,20 @@ def decide(g, d):
         action = data.get("action", "book")
     target = None
     if action in ("move", "cancel"):
-        title = data.get("target", data.get("title", g.active))
-        matches = [
-            e for e in g.events if title and e["title"].casefold() == title.casefold()
-        ]
-        if len(matches) != 1:
-            return ask("Which meeting? Please give its exact title.")
-        target = matches[0]
+        if (
+            action == "move"
+            and data.get("target_id")
+            and not any(d.get(k) for k in ("target", "target_date", "target_time"))
+        ):
+            target = next((e for e in g.events if e["id"] == data["target_id"]), None)
+        if target is None:
+            target, question = resolve(g, data, d, action, message)
+            if target is None:
+                return ask(question)
         if action == "cancel":
             return propose(g, "cancel_appointment", target.copy())
         data["target"] = target["title"]
+        data["target_id"] = target["id"]
         data.setdefault(
             "minutes",
             int(
@@ -376,11 +533,17 @@ def decide(g, d):
     clock = exact or {"afternoon": "12:00", "evening": "17:00"}.get(
         data.get("window"), "09:00"
     )
-    start = datetime.strptime(data["date"] + " " + clock, "%Y-%m-%d %H:%M").replace(
-        tzinfo=IST
-    )
+    try:
+        start = datetime.strptime(data["date"] + " " + clock, "%Y-%m-%d %H:%M").replace(
+            tzinfo=IST
+        )
+    except ValueError:
+        return ask("Please check the date and time.")
     if not 2000 <= start.year <= 2100:
         return ask("Please check the date.")
+    if exact and start < now:
+        g.draft.pop("time", None)
+        return ask("That time has already passed. What time should I use instead?")
     base = target or {"title": title, "member_ids": names}
 
     def free(s):
@@ -399,14 +562,23 @@ def decide(g, d):
             "reschedule_appointment" if target else "book_appointment",
             base | requested,
         )
+    day_start = start.replace(hour=0, minute=0)
+    first = max(start, day_start + timedelta(minutes=WORK_START))
     for i in range(96):
-        s = span(start + timedelta(minutes=i * 15), data["minutes"])
+        s0 = first + timedelta(minutes=i * 15)
+        if s0 < now:
+            continue
+        s = span(s0, data["minutes"])
+        if datetime.fromisoformat(s["ends_at"]) > day_start + timedelta(
+            minutes=WORK_END
+        ):
+            break
         if free(s) and (not g.slots or g.slots[-1]["ends_at"] <= s["starts_at"]):
             g.slots.append(s)
             if len(g.slots) == 3:
                 break
     if not g.slots:
-        return ask("No available slots. Try another day.")
+        return ask("No open times that day between 8 AM and 9 PM. Try another day.")
     return outcome(
         "conflict" if conflict and exact else "completed",
         "Choose a time to review.",
@@ -414,6 +586,37 @@ def decide(g, d):
         requested=base | requested,
         result={"slots": g.slots},
     )
+
+
+def telugu_reply(result):
+    text = result["message"]
+    data = result.get("result", {})
+    if "appointments" in data:
+        return f"సమావేశాల సంఖ్య {len(data['appointments'])}."
+    if data.get("slots"):
+        return (
+            "ఆ సమయంలో మరో సమావేశం ఉంది. " if result["status"] == "conflict" else ""
+        ) + "అందుబాటులో ఉన్న సమయాల్లో ఒకటి ఎంచుకోండి."
+    if result.get("proposal"):
+        return "వివరాలు చూసి ఆమోదించండి."
+    if data.get("id"):
+        if data.get("cancelled"):
+            return f"{data['title']} రద్దు చేశాను."
+        return f"{data['title']} వివరాలు క్యాలెండర్‌లో సేవ్ చేశాను."
+    for prefix, translation in (
+        ("Discarded", "ప్రతిపాదనను తీసేశాను. క్యాలెండర్ మారలేదు."),
+        ("How long", "సమావేశం ఎన్ని నిమిషాలు ఉండాలి?"),
+        ("When should", "ఏ రోజు, ఎన్ని గంటలకు, ఎంత సేపు సమావేశం పెట్టాలి?"),
+        ("What start", "ఎన్ని గంటలకు ప్రారంభించాలి?"),
+        ("That time", "ఆ సమయం గడిచిపోయింది. వేరే సమయం చెప్పండి."),
+        ("Who should", "ఎవరితో, ఎప్పుడు సమావేశం పెట్టాలి?"),
+        ("Which meeting", "ఏ సమావేశం? పేరు లేదా రోజు, సమయం చెప్పండి."),
+        ("I couldn't find", "ఆ సమావేశం కనిపించలేదు. మరిన్ని వివరాలు చెప్పండి."),
+        ("No open", "ఆ రోజు ఖాళీ లేదు. మరో రోజు చెప్పండి."),
+    ):
+        if text.startswith(prefix):
+            return translation
+    return text.replace("Which one:", "వీటిలో ఏది?")
 
 
 async def chat(request):
@@ -456,14 +659,37 @@ async def chat(request):
         g.draft = {}
         g.slots = []
         g.active = ""
+        g.last = None
         g.recent = []
         g.pending = None
+    if sid is None:
+        g.telugu = False
+    if re.search(
+        r"[\u0c00-\u0c7f]|\b(repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
+        message,
+        re.IGNORECASE,
+    ):
+        g.telugu = True
     g.busy = True
     source = "Guest calendar"
     try:
         if "approval" in body:
-            result = apply(g, body)
+            proposal = g.pending["approval"]
+            if proposal["tool"] != "cancel_appointment" and datetime.fromisoformat(
+                proposal["arguments"]["starts_at"]
+            ) <= datetime.now(IST):
+                g.pending = None
+                return error(409, "That time has passed. Request another time.")
+            # apply replaces the event list. Publish the candidate only after commit.
+            candidate = copy(g)
+            result = apply(candidate, body)
+            if use_database:
+                candidate.events = await guest_store.save(
+                    g.calendar_id, g.events, candidate.events
+                )
+            vars(g).update(vars(candidate))
         else:
+            had_pending = g.pending is not None
             g.pending = None
             choice = re.fullmatch(
                 r"(first|second|third)(?: one)?[.!]?", message.strip(), re.IGNORECASE
@@ -472,7 +698,7 @@ async def chat(request):
                 "no",
                 "reject change",
                 "reject proposal",
-            ):
+            ) or (had_pending and DISCARD.search(message)):
                 g.draft = {}
                 g.slots = []
                 g.recent = []
@@ -489,7 +715,7 @@ async def chat(request):
                 source = "Gemini"
                 async with asyncio.timeout(20):
                     decision = await interpret(g, message)
-                result = decide(g, decision)
+                result = decide(g, decision, message)
                 g.recent.append(message)
         if result.get("proposal"):
             g.pending = {
@@ -498,6 +724,9 @@ async def chat(request):
                 "request_id": rid,
                 "approval": result["proposal"],
             }
+        if g.telugu:
+            result["language"] = "te-IN"
+            result["message"] = telugu_reply(result)
         g.receipts[rid] = True
         return reply(
             dict(
@@ -508,8 +737,15 @@ async def chat(request):
                 remaining=g.remaining,
             )
         )
+    except psycopg.Error:
+        g.pending = None
+        g.remaining["chat"] += 1
+        return error(
+            503, "Could not verify the change. Refresh the calendar before retrying."
+        )
     except httpx.HTTPStatusError as exc:
         print("Guest Gemini HTTP", exc.response.status_code, flush=True)
+        g.remaining["chat"] += 1  # provider failure: do not charge the guest a turn
         return error(
             429 if exc.response.status_code == 429 else 503,
             "Gemini is temporarily unavailable. Please retry later.",
@@ -524,6 +760,7 @@ async def chat(request):
         OverflowError,
         RecursionError,
     ):
+        g.remaining["chat"] += 1
         return error(503, "Could not interpret the request. No changes made.")
     finally:
         g.busy = False

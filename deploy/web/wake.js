@@ -1,5 +1,6 @@
 import { localMic } from "./local.js";
 import { speaker } from "./playback.js";
+import { endOfTurnDelay } from "./speech-format.js";
 // Keep pre-wake conversation out of the chat. Recovered text cannot approve changes.
 const wake =
   /(?:^|[\s,.!?])(?:hey|హే)[\s,.-]*(?:slot[\s-]*pilot\b|స్లాట్\s*పైలట్)[\s,.:!?-]*/iu;
@@ -310,7 +311,7 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
   }
   function schedule() {
     if (phraseText && !interim && !endTimer)
-      endTimer = setTimeout(finish, device ? 300 : 1300);
+      endTimer = setTimeout(finish, endOfTurnDelay(phraseText, !!device));
   }
   async function finish() {
     endTimer = 0;
@@ -442,7 +443,9 @@ export function handsFree({ prompt, bar, label, stopButton, toast, converse }) {
           return;
         }
         stop(
-          error === "not-allowed" || error === "service-not-allowed"
+          error === "audio-capture"
+            ? "No microphone found. Connect one, or type your request."
+            : error === "not-allowed" || error === "service-not-allowed"
             ? "Microphone blocked. Allow access to use hands-free mode."
             : "Speech recognition stopped. Check your connection or use Gnani.",
         );

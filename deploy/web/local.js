@@ -159,7 +159,11 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             failure(
               e.name === "NotAllowedError"
                 ? "Allow microphone access in the address bar and retry."
-                : e.message,
+                : e.name === "NotFoundError" || e.name === "OverconstrainedError"
+                  ? "No microphone found. Connect one, or type your request."
+                  : e.name === "NotReadableError"
+                    ? "The microphone is in use by another app."
+                    : e.message,
             );
         });
     }
@@ -185,7 +189,8 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         done = new Set();
       let finalized = "",
         last = "",
-        results = [];
+        results = [],
+        backlog = []; // audio heard while the previous segment is being transcribed
       const emit = (text, final) => {
         if (signal.aborted) return;
         const entry = Object.assign([{ transcript: text }], { isFinal: final });
@@ -265,6 +270,10 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
         this.guided.remove();
         this.decoder.remove();
         setup();
+        // Replay speech that arrived during transcription instead of dropping it.
+        const queued = backlog;
+        backlog = [];
+        for (const frame of queued) receiver?.(frame);
       };
       const setup = () => {
         const raw = (this.decoder = new model.KaldiRecognizer());
@@ -310,7 +319,12 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
       };
       setup();
       receiver = (frame) => {
-        if (waiting || signal.aborted) return;
+        if (signal.aborted) return;
+        if (waiting) {
+          backlog.push(frame);
+          if (backlog.length > 875) backlog.shift();
+          return;
+        }
         let sum = 0;
         for (const v of frame) sum += v * v;
         const rms = Math.sqrt(sum / frame.length);

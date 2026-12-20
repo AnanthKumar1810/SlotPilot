@@ -19,7 +19,7 @@ from starlette.routing import Route
 
 from slotpilot.access import provision
 
-from . import guest, release
+from . import guest, guest_store, release
 from .interface import routes as interface_routes
 
 SERVICES = {
@@ -39,6 +39,7 @@ def bootstrap():
         db.execute("SET LOCAL lock_timeout='60s'")
         db.execute("SELECT pg_advisory_xact_lock(7092154501)")
         command.upgrade(Config("alembic.ini"), "head")
+        guest_store.initialize(db)
         if db.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone():
             return
         if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
@@ -232,10 +233,12 @@ async def lifespan(app):
                 )
             )
             app.state.release_args = (None, None, None)
+            guest.use_database = True
             janitor = asyncio.create_task(guest.cleanup())
             try:
                 yield
             finally:
+                guest.use_database = False
                 janitor.cancel()
                 with suppress(asyncio.CancelledError):
                     await janitor
