@@ -61,3 +61,22 @@ def test_polite_followups_preserve_active_target():
         dialogue.resolve("Could you call it off?", state, NOW)
         == "cancel " + state["active"]["id"]
     )
+
+
+def test_telugu_windows_match_ist_and_keep_directory_checks():
+    spoken = "Repu madhyahnam Rahul tho muppai nimshala meeting kosam khali samayalu chupinchu."
+    native = "రేపు మధ్యాహ్నం రాహుల్ తో ముప్పై నిమిషాల మీటింగ్ కోసం ఖాళీ సమయాలు చూపించు."
+    expected = reviewer.search(
+        "Find a 30-minute slot with Rahul tomorrow afternoon", NOW, True
+    )
+    for text in (spoken, native):
+        assert reviewer.search(text, NOW, True) == expected
+        assert "clarify" in reviewer.search(text, NOW, False)
+        assert reviewer.search(text + " and cancel", NOW, True) is None
+    assert "clarify" in reviewer.search(spoken.replace("Rahul", "Alex"), NOW, True)
+    morning = (
+        native.replace("మధ్యాహ్నం", "ఉదయం").replace("ముప్పై", "45").replace("రాహుల్", "ప్రియ")
+    )
+    assert reviewer.search(morning, NOW, True) == reviewer.search(
+        "Find a 45-minute slot with Priya tomorrow morning", NOW, True
+    )
