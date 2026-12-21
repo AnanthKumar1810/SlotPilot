@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import tempfile
 import wave
 from pathlib import Path
@@ -108,7 +109,12 @@ async def speak(request: Request):
         text = data.decode().strip()
     except UnicodeError:
         return JSONResponse({}, 400)
-    if not 1 <= len(text) <= 450 or not text.isprintable():
+    # Telugu uses join controls after a virama. Strip only these shaping
+    # marks for speech, retaining the original length and control checks.
+    if not 1 <= len(text) <= 450:
+        return JSONResponse({}, 400)
+    text = re.sub(r"(?<=\u0c4d)[\u200c\u200d](?=[\u0c15-\u0c39])", "", text)
+    if not text.isprintable():
         return JSONResponse({}, 400)
     try:
         async with asyncio.timeout(18), guest.synthesis_lane:

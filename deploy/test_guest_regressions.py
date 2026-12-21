@@ -414,6 +414,20 @@ class Regressions(unittest.TestCase):
             self.assertEqual(args["id"], row["id"])
             self.say("Reject proposal")
 
+    def test_gnani_joined_duration_and_uncertain_name(self):
+        row = self.rahul()
+        edit = self.say("oka gantache")["proposal"]["arguments"]
+        self.assertEqual(edit["id"], row["id"])
+        self.assertIn("T16:00", edit["ends_at"])
+        self.say("Reject proposal")
+        for phrase in ("kriyaanu cherchu", "kriya nu cherchu", "kriyaa ni cherchu"):
+            unclear = self.say(phrase)
+            self.assertEqual(unclear["status"], "clarify")
+            self.assertNotIn("proposal", unclear)
+        self.assertIn(row, self.rows())
+        retry = self.say("Include Priya")["proposal"]["arguments"]
+        self.assertEqual(retry["member_ids"], ["Rahul", "Priya"])
+
     def test_joined_suffix_respects_exact_name(self):
         self.say("Meet Priyanu", {"action": "book", "guests": ["Priyanu"]})
         self.say("priyanu cherchu")

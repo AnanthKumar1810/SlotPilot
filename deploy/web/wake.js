@@ -234,7 +234,10 @@ export function handsFree({
               Math.ceil((deadline - performance.now()) / 1000) +
               "s"
             : "Standby · Say “Hey SlotPilot”";
-    const shown = status + (active && access && device ? " · Gnani" : "");
+    const shown =
+      active && access && device && hearing && interim
+        ? "English preview · Tap to finish"
+        : status + (active && access && device ? " · Gnani" : "");
     if (label.textContent !== shown) label.textContent = shown;
   }
   function extend() {

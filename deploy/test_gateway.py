@@ -237,7 +237,7 @@ def test_timbre_access_and_reply_limits(monkeypatch):
     app.state.client.get.return_value.status_code = 401
     assert client.post(path, headers=headers, content="hello").status_code == 401
     app.state.client.get.return_value.status_code = 200
-    for text in ["", "a" * 451, "a\nb"]:
+    for text in ["", "a" * 451, "a\nb", "a\u200cb", "a\u202eb"]:
         assert client.post(path, headers=headers, content=text).status_code == 400
     assert client.post(path, headers=headers, content="a" * 1801).status_code == 413
     mock.assert_not_called()
@@ -246,3 +246,12 @@ def test_timbre_access_and_reply_limits(monkeypatch):
     assert response.content == b"audio"
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["content-type"] == "audio/wav"
+
+    reply = interface.guest.telugu_reply(
+        {
+            "result": {"id": "example", "title": "Meeting with Rahul"},
+            "message": "Booked",
+        }
+    )
+    assert client.post(path, headers=headers, content=reply).status_code == 200
+    mock.assert_awaited_with("Meeting with Rahul వివరాలు క్యాలెండర్లో సేవ్ చేశాను.", "provider")

@@ -66,6 +66,9 @@ test("natural decisions are bound to the reviewed proposal", () => {
     "I’m approving it.",
     "Accepted.",
     "I accept",
+    "Amodistunnanu",
+    "నేను ఆమోదిస్తున్నాను",
+    "Nenu aamodisthunnanu.",
     "Approved!",
     "Confirmed",
     "I confirm",
@@ -79,6 +82,9 @@ test("natural decisions are bound to the reviewed proposal", () => {
   }
   for (const phrase of [
     "Accepted?",
+    "Amodistunnanu?",
+    "Nenu amodistunnanu if free",
+    "Amodinchavaddu",
     "ఆమోదిస్తున్నాను?",
     "Proceed?",
     "yep?",

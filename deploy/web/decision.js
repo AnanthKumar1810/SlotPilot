@@ -38,7 +38,7 @@ function classify(words, tool) {
     /^(?:(?:yes|yeah|ok|okay) )?(?:accepted|approved|confirmed|(?:i )?(?:accept|confirm)|(?:i am|im) (?:approving|accepting|confirming))(?: (?:it|this|that|the change|the proposal))?$/.test(
       words,
     ) ||
-    /^(?:accept chey(?:yi|andi)?|ఆమోదిస్తున్నాను|అంగీకరిస్తున్నాను|ఒప్పుకుంటున్నాను)$/u.test(
+    /^(?:accept chey(?:yi|andi)?|(?:nenu )?(?:aa?modisth?unnaa?nu|angeekaristh?unnaa?nu|oppukuntunnaa?nu)|(?:నేను )?(?:ఆమోదిస్తున్నాను|అంగీకరిస్తున్నాను|ఒప్పుకుంటున్నాను))$/u.test(
       words,
     )
   )

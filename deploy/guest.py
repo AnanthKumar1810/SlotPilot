@@ -497,6 +497,7 @@ def follow_up(g, message):
         "గంట చేయి",
         "oka ganta cheyyi",
         "oka ganta chey",
+        "oka gantache",
         "one hour cheyyi",
     ):
         return revise_duration(g, 60)
@@ -733,6 +734,14 @@ def include_guest(g, message, *, override_minutes=None):
                 aliases[key] = existing[stem]
             elif stem in aliases:
                 aliases[key] = aliases[stem]
+        if (
+            key not in existing
+            and key not in aliases
+            and re.fullmatch(r"kriyaa?(?:nu|ni)?", key)
+        ):
+            return ask(
+                "Did you mean Priya? Say “Include Priya” or repeat the guest’s name."
+            )
     person = existing.get(attendee.casefold()) or aliases.get(
         attendee.casefold(), attendee.title()
     )
@@ -1372,7 +1381,7 @@ async def chat(request):
     if sid is None:
         g.telugu = False
     if re.search(
-        r"[\u0c00-\u0c7f]|\b(ganta|araganta|cherchu|cherchandi|kuda|kooda|nimishalu|repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
+        r"[\u0c00-\u0c7f]|\b(ganta|gantache|araganta|cherchu|cherchandi|kuda|kooda|nimishalu|repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
         message,
         re.IGNORECASE,
     ):
