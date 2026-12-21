@@ -2,36 +2,32 @@
 
 # SlotPilot
 
-**Book a meeting, change your mind, and keep the same calendar entry.**
+**Schedule meetings by text or voice in English and Telugu.**<br />
+Book a meeting, change its duration, or add someone by name. Review the change before it reaches your calendar.
 
-[Open the live workspace](https://slotpilot-review-5ysi.onrender.com/) · [Explore the REST API](https://slotpilot-review-5ysi.onrender.com/docs) · [View CI runs](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml)
+[Live demo](https://slotpilot-review-5ysi.onrender.com/) · [Two-minute walkthrough](#try-slotpilot) · [Local setup](#run-the-backend) · [API docs](https://slotpilot-review-5ysi.onrender.com/docs) · [Calendar roadmap](#calendar-integrations)
+
+[![CI for reviewer-readiness](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml/badge.svg?branch=reviewer-readiness)](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml?query=branch%3Areviewer-readiness)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1)
 
 </div>
 
-SlotPilot is a scheduling assistant with a REST API for applications and nine Model Context Protocol (MCP) tools for agents. Both interfaces use the same Python scheduling service. PostgreSQL enforces availability for every participant, even when two clients try to book the same time.
-
-**You are on the full application branch.** This branch includes the web workspace, voice controls, guest calendars and the organizer backend. The [original backend branch](https://github.com/AnanthKumar1810/SlotPilot/tree/main) has its own setup guide.
-
-| I want to… | Start here | What I need |
-| --- | --- | --- |
-| Try a conversation | [Two-minute walkthrough](#try-slotpilot) | A browser and fictional meeting details |
-| Run REST, MCP and chat | [Backend quickstart](#run-the-backend) | Git, Docker Compose v2 and Python 3.12 |
-| Run the voice workspace | [Local workspace](#run-the-web-workspace) | Docker, Gemini and Gnani keys |
-| Build a client | [Interface reference](#interface-reference) | A bearer token for the target environment |
-| Review the implementation | [Architecture](#architecture) · [Tests](#verification) · [Code map](#code-map) | A disposable database for write tests |
+> **[Try SlotPilot in your browser](https://slotpilot-review-5ysi.onrender.com/)** with a private guest calendar and fictional data. No sign-in or API keys required. The first load can take about a minute.
 
 ## Try SlotPilot
 
-Open the [hosted workspace](https://slotpilot-review-5ysi.onrender.com/) and wait for **Guest calendar**. A cold start can take about a minute. Use sample data. No sign-in or personal provider keys are needed.
+The quickest way to test SlotPilot is to change your mind **after** a booking. Wait for **Guest calendar**, then send these messages one at a time.
 
-| Your message | What to check |
+| You say | What to look for |
 | --- | --- |
-| “Book a meeting with Rahul tomorrow at 3 PM for 30 minutes.” | Check the date, participant and end time on the proposal. The calendar should still be unchanged. |
-| “I approve.” | One meeting appears from 3:00 to 3:30 PM IST. |
-| “Change that to one hour.” | The next proposal refers to the same meeting and ends at 4:00 PM. |
-| “Reject it.” | The original 30-minute meeting stays on the calendar. |
+| “Book a meeting with Rahul tomorrow at 3 PM for 30 minutes.” | A proposal for 3:00–3:30 PM IST appears. Nothing is booked yet. |
+| “I approve.” | One meeting with Rahul appears on the calendar. |
+| “Change that to one hour.” | SlotPilot keeps Rahul and the start time, then proposes a 4:00 PM finish. |
+| “Reject it.” | The original meeting still ends at 3:30 PM. There’s no second booking. |
 
-If the slot is already occupied, choose a free alternative. A suggestion does not reserve a time.
+If 3 PM is busy, choose another start time with an hour free and adjust the times above. A suggested slot stays open to other bookings until you approve.
 
 ### Voice and memory
 
@@ -50,6 +46,37 @@ Choose **Voice → Enable hands-free** and allow microphone access. The first us
 Use saved memory only on a trusted browser profile. Choose **Clear memory → Delete saved data** before deleting cookies. Clearing cookies alone loses access to the snapshot.
 
 Each guest session allows 30 chat requests including approvals, 60 successful transcriptions, 20 spoken replies and 120 calendar reads. Chat and speech also share per-process limits of 60 requests per minute and 360 per hour. Failed clips can use shared capacity.
+
+## Calendar integrations
+
+**Available today**
+
+ SlotPilot uses its own PostgreSQL calendars. The demo stays separate from your personal and work events.
+
+**Planned support for Google Calendar and Microsoft Outlook**
+
+We plan to connect SlotPilot to your existing accounts so you can keep using your usual calendar. For example, “Move my review with Priya to Friday” would update the existing invitation in the calendar you selected.
+
+1. **Connect an account.** Sign in through OAuth, choose a calendar and grant access to check availability. Request write access only when you want SlotPilot to make changes.
+2. **Find a time.** Check busy periods through the [Google Calendar API](https://developers.google.com/workspace/calendar/api/v3/reference) or [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/calendar-getschedule?view=graph-rest-1.0) for Microsoft 365 work and school accounts. Show alternatives when a time is taken and flag anyone whose availability is unknown.
+3. **Review and save.** Show the calendar, attendees and time zone. After approval, recheck the slot and create, update or cancel the event through the provider. Keep its event ID so follow-up edits target the same invitation.
+4. **Handle outside edits.** If someone changes the event in Google Calendar or Outlook, fetch the latest version and ask for a fresh review before overwriting it.
+
+Microsoft Graph’s `getSchedule` method doesn’t support personal Outlook accounts. We’ll evaluate a separate way to check availability for those accounts.
+
+## Developer guide
+
+Applications use REST and agents use nine Model Context Protocol (MCP) tools. Both call the same Python scheduling service. PostgreSQL prevents overlapping bookings for each participant, even when two clients compete for the same slot.
+
+**You are on the full application branch.** This branch includes the web workspace, voice controls, guest calendars and the organizer backend. The [original backend branch](https://github.com/AnanthKumar1810/SlotPilot/tree/main) has its own setup guide.
+
+| I want to… | Start here | What I need |
+| --- | --- | --- |
+| Try a conversation | [Two-minute walkthrough](#try-slotpilot) | A browser and fictional meeting details |
+| Run REST, MCP and chat | [Backend quickstart](#run-the-backend) | Git, Docker Compose v2 and Python 3.12 |
+| Run the voice workspace | [Local workspace](#run-the-web-workspace) | Docker, Gemini and Gnani keys |
+| Build a client | [Interface reference](#interface-reference) | A bearer token for the target environment |
+| Review the implementation | [Architecture](#architecture) · [Tests](#verification) · [Code map](#code-map) | A disposable database for write tests |
 
 ## Run the backend
 
@@ -273,6 +300,12 @@ export API_TOKEN="$(sed -n 's/^API_TOKEN=//p' .env)"
 | `python evaluation/run.py --output result.json` | Exercise REST, MCP, agent sessions and concurrent bookings on a quiet, seeded calendar |
 
 These checks write sample appointments and leave history. Run them only on a disposable instance with the local planner. See the [evaluation guide](evaluation/README.md) for endpoint overrides and cleanup.
+
+### Conversation tests
+
+The [conversation suite](deploy/conversation_matrix.py) runs 100 scenarios in each of three conditions — memory off, memory on and a service restart with saved memory. It checks follow-up edits, participant changes, conflict resolution and recovery with controlled model responses and transcripts.
+
+[All 300 scenarios passed on `72037cf`](https://github.com/AnanthKumar1810/SlotPilot/actions/runs/50710923087). To assess microphone accuracy and response time, try the [voice walkthrough](#voice-and-memory) on the target device.
 
 ### Recorded results
 
