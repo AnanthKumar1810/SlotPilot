@@ -503,13 +503,25 @@ def follow_up(g, message):
         return revise_duration(g, 60)
     if words in ("అరగంట", "అరగంట చేయి", "araganta", "ara ganta", "half an hour cheyyi"):
         return revise_duration(g, 30)
+    # Normalize complete utterances only. Keep an explicit attendee as a
+    # constraint and never turn a conditional or question into a relative edit.
     indic = re.fullmatch(
-        r"(\d{1,4}) (?:నిమిషాలు|nimishalu|minutes)(?: చేయి| cheyyi| chey)", words
+        r"(?:a+gu+ |ఆగు )?(?:([a-z]+) meeting )?"
+        r"(.+?) (?:నిమిషాలు|nimishalu|minutes) (?:చేయి|cheyyi|chey|cheyi)",
+        words,
     )
-    if indic:
-        return revise_duration(g, int(indic[1]))
+    if indic and (minutes := spoken_minutes(indic[2])):
+        return revise_duration(g, minutes, indic[1])
+    delta_edit = re.fullmatch(
+        r"(?:inko |ఇంకో )?(.+?) (?:nimishalu|నిమిషాలు) (penchu|th?agginchu|పెంచు|తగ్గించు)",
+        words,
+    )
+    if delta_edit and (delta := spoken_minutes(delta_edit[1])):
+        verb = "extend" if delta_edit[2] in ("penchu", "పెంచు") else "shorten"
+        words = f"{verb} it by {delta} minutes"
+    words = re.sub(r"^(extend|shorten)ed by ", r"\1 by ", words)
     relative = re.fullmatch(
-        r"(extend|shorten|reduce|increase) (?:it|that|the meeting|the duration) by (.+)",
+        r"(extend|shorten|reduce|increase)(?: it| that| the meeting| the duration)? by (.+)",
         words,
     )
     if relative:
@@ -576,6 +588,27 @@ def duration_edit(message, last=None):
     if minutes is None or (before and after):
         return None
     return minutes, name, before or after
+
+
+def spoken_minutes(words):
+    values = {
+        "padi": 10,
+        "పది": 10,
+        "padhenenu": 15,
+        "padihenu": 15,
+        "పదిహేను": 15,
+        "muppai": 30,
+        "ముప్పై": 30,
+        "nalabai": 40,
+        "nalabhai": 40,
+        "నలభై": 40,
+        "aravai": 60,
+        "అరవై": 60,
+    }
+    base, _, unit = words.partition(" ")
+    if base in values and values[base] >= 30 and unit in ("aidu", "ఐదు"):
+        return values[base] + 5
+    return values.get(words) or duration_minutes(words + " minutes")
 
 
 def duration_minutes(amount):

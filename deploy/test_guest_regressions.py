@@ -414,6 +414,24 @@ class Regressions(unittest.TestCase):
             self.assertEqual(args["id"], row["id"])
             self.say("Reject proposal")
 
+    def test_recorded_duration_corrections_keep_approved_id(self):
+        row = self.rahul(minutes=30)
+        for transcript, expected in (
+            ("Extended by fifteen minutes", "15:45"),
+            ("Aguu nalabai aidu nimishalu cheyyi", "15:45"),
+            ("Rahul meeting nalabai aidu nimishalu cheyyi.", "15:45"),
+            ("Inko padhenenu nimishalu penchu", "15:45"),
+            ("పది నిమిషాలు తగ్గించు", "15:20"),
+            ("padi nimishalu thagginchu", "15:20"),
+            ("ఆగు నలభై ఐదు నిమిషాలు చేయి", "15:45"),
+        ):
+            args = self.say(transcript)["proposal"]["arguments"]
+            self.assertEqual(args["id"], row["id"])
+            self.assertEqual(args["starts_at"], row["starts_at"])
+            self.assertIn("T" + expected, args["ends_at"])
+            self.say("Reject proposal")
+        self.assertIn(row, self.rows())
+
     def test_gnani_joined_duration_and_uncertain_name(self):
         row = self.rahul()
         edit = self.say("oka gantache")["proposal"]["arguments"]
