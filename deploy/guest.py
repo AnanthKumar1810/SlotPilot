@@ -488,6 +488,34 @@ def follow_up(g, message):
     words = " ".join(
         re.sub(r"[,!]", " ", message.casefold().strip().rstrip(".")).split()
     )
+    spelling = re.fullmatch(
+        r"(?:spell (?:the |their |that )?name|name is spelled|peru|పేరు) "
+        r"([a-z](?:[ -][a-z]){1,47})",
+        words,
+    )
+    # STT sometimes groups consecutive letter names (e.g. "NIL A").
+    if not spelling:
+        spelling = re.fullmatch(
+            r"(?i:spell (?:the |their |that )?name|peru|పేరు) ([A-Z]{1,24}(?: [A-Z]{1,24})?)",
+            message.strip().rstrip("."),
+        )
+    if spelling and len(spelling[1].replace(" ", "")) >= 2:
+        # Use explicit letters only. Never map a similar-sounding name to
+        # a contact or update an existing calendar entry by guessing.
+        guests = g.draft.get("guests", [])
+        if g.draft.get("action") != "book" or len(guests) != 1:
+            return ask("Which guest should I correct? Give the full meeting details.")
+        name = re.sub("[ -]", "", spelling[1]).capitalize()
+        old = guests[0].casefold()
+        title = g.draft.get("title", "").casefold()
+        if title == old:
+            g.draft.pop("title")
+        for kind in ("meeting", "appointment", "call"):
+            if title == f"{kind} with {old}":
+                g.draft["title"] = kind.capitalize()
+        return decide(g, {"action": "book", "guests": [name]})
+    if words.startswith(("spell the name ", "name is spelled ")):
+        return ask("Spell one name with a space between each letter.")
     words = re.sub(r"^(?:yes but |avunu kani |wait |actually |okay now )", "", words)
     words = re.sub(r" (?:as well|please)$", "", words)
     if words in ("wait", "hold on", "one second", "ఆగు"):
@@ -500,10 +528,20 @@ def follow_up(g, message):
         "oka gantache",
         "oka gantacheyi",
         "oka gantaki marchu",
+        "ganta cheyyi",
         "one hour cheyyi",
     ):
         return revise_duration(g, 60)
-    if words in ("అరగంట", "అరగంట చేయి", "araganta", "ara ganta", "half an hour cheyyi"):
+    if words in ("gantandara cheyyi", "gantannara cheyyi", "గంటన్నర చేయి"):
+        return revise_duration(g, 90)
+    if words in (
+        "అరగంట",
+        "అరగంట చేయి",
+        "araganta",
+        "ara ganta",
+        "arugante cheyyi",
+        "half an hour cheyyi",
+    ):
         return revise_duration(g, 30)
     # Normalize complete utterances only. Keep an explicit attendee as a
     # constraint and never turn a conditional or question into a relative edit.
@@ -617,6 +655,9 @@ def spoken_minutes(words):
 
 
 def duration_minutes(amount):
+    telugu = re.fullmatch(r"(.+?) (?:nimishalu|నిమిషాలు)", amount)
+    if telugu:
+        return spoken_minutes(telugu[1])
     if amount in ("half an hour", "half hour"):
         return 30
     if amount in ("one and a half hours", "an hour and a half"):
@@ -676,7 +717,7 @@ def include_guest(g, message, *, override_minutes=None):
         r"(?:with (.+?) (?:up )?with (\w+) )?"
         r"(?:include|add|invite) (?:the )?([\w\u0c00-\u0c7f'-]+)"
         r"(?: (?:to|in|for) (?:it|that|(?:(?:this|that|the|my) )?meeting(?: with (\w+))?))?"
-        r"(?: (?:too|also|again|please))?",
+        r"(?: (?:too|two|also|again|please))?",
         words,
         re.IGNORECASE,
     )
@@ -685,7 +726,7 @@ def include_guest(g, message, *, override_minutes=None):
     else:
         mixed = re.fullmatch(
             r"([\w\u0c00-\u0c7f]+)(?: ni| nu| ని| ను)?(?: kooda| kuda| కూడా)? "
-            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|cherchu|cherchandi|చేర్చు|చేర్చండి)",
+            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|cherchu|cherchandi|piluvu|చేర్చు|చేర్చండి)",
             words,
             re.IGNORECASE,
         )
@@ -766,8 +807,12 @@ def include_guest(g, message, *, override_minutes=None):
         for n in [*g.draft.get("guests", []), *g.draft.get("edited_members", [])]:
             existing.setdefault(n.casefold(), n)
         key = attendee.casefold()
-        if key not in existing and key.endswith(("nu", "ni", "ను", "ని")):
+        if key not in existing and key.endswith(("nu", "ni", "ne", "ను", "ని")):
             stem = key[:-2]
+            if key.endswith("nni") and key[:-3] in existing:
+                if stem in existing:
+                    return ask("What is the name of the guest to add?")
+                stem = key[:-3]
             if stem in existing:
                 aliases[key] = existing[stem]
             elif stem in aliases:

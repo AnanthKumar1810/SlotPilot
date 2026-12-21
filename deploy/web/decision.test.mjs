@@ -28,6 +28,7 @@ test("rejection and negation discard only the proposal", () => {
     "cancel that",
     "don't approve it",
     "vaddu",
+    "vaddudu",
     "వద్దు",
   ])
     assert.equal(voiceDecision(phrase, card, cycle, false), "reject", phrase);
@@ -128,4 +129,10 @@ test("ambiguous Gnani transcripts ask for a fresh explicit decision", () => {
     assert.equal(voiceDecision(text, card, cycle, false), "approve");
     assert.equal(voiceDecision(text, card, cycle, true), "clarify");
   }
+});
+
+test("Telugu yes-but edits are passed through without approving", () => {
+  const text = "Avunu kani oka ganta cheyyi";
+  assert.equal(voiceDecision(text, card, cycle, false), null);
+  assert.equal(voiceDecision(text, card, cycle, true), "clarify");
 });

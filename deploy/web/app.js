@@ -551,6 +551,11 @@ function reply(r, message) {
       "actionbox",
       `<small>Approval required · ${esc(label)}</small><strong>${esc(args.title)}</strong>${esc(pretty(args))}<div>${esc(guests(args).join(", "))}</div>${args.member_id ? "<div>Guest · " + esc(names[args.member_id] || args.member_id) + "</div>" : ""}<div class="removable"><small>${$("wake-bar").hidden ? "Type" : "Say"} “approve” or “reject”</small><div class="actions"><button class="primary">Approve</button><button class="outline">Reject</button></div></div>`,
     );
+    if (guestMode() && r.proposal.tool === "book_appointment" && guests(args).length === 1) {
+      const hint = document.createElement("small");
+      hint.textContent = "Wrong name? Say or type “Spell the name” followed by the letters.";
+      box.querySelector(".removable").prepend(hint);
+    }
     box.querySelector(".primary").onclick = () => send("Approve", pending);
     box.querySelector(".outline").onclick = () => send("Reject proposal");
     offers = [{ ...args, kind: "offer", title: args.title }];

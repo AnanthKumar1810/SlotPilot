@@ -408,11 +408,79 @@ class Regressions(unittest.TestCase):
             "priya nu cherchu",
             "Priya ni kuda cherchandi.",
             "Add Priya to that meeting",
+            "Add Priya two",
+            "priyanni cherchandi",
         ):
             args = self.say(text)["proposal"]["arguments"]
             self.assertEqual(args["member_ids"], ["Rahul", "Priya"])
             self.assertEqual(args["id"], row["id"])
             self.say("Reject proposal")
+
+    def test_spelling_correction_updates_generic_title_only(self):
+        for title, corrected in (
+            ("Call with Naila", "Call with Nila"),
+            ("Product review", "Product review"),
+        ):
+            self.say(
+                f"Book {title} tomorrow",
+                {
+                    "action": "book",
+                    "title": title,
+                    "guests": ["Naila"],
+                    "date": day(1),
+                    "time": "15:00",
+                    "minutes": 30,
+                },
+            )
+            args = self.say("Spell the name N I L A.")["proposal"]["arguments"]
+            self.assertEqual(args["title"], corrected)
+            self.say("Reject proposal")
+
+    def test_ambiguous_spoken_suffix(self):
+        self.say(
+            "Book meeting with Priyan",
+            {
+                "action": "book",
+                "guests": ["Priyan"],
+                "date": day(1),
+                "time": "18:00",
+                "minutes": 30,
+            },
+        )
+        self.approve()
+        self.rahul()
+        self.assertEqual(self.say("Priyanni cherchu")["status"], "clarify")
+
+    def test_draft_spelling_correction_retains_time_and_requires_approval(self):
+        before = self.rows()
+        self.say(
+            "Book a meeting with Naila tomorrow at three PM for 30 minutes",
+            {
+                "action": "book",
+                "guests": ["Naila"],
+                "date": day(1),
+                "time": "15:00",
+                "minutes": 30,
+            },
+        )
+        body, data = self.last
+        stale = dict(body, session_id=data["session_id"], approval=data["proposal"])
+        corrected = self.say("Spell the name N I L A.")["proposal"]["arguments"]
+        self.assertEqual(corrected["member_ids"], ["Nila"])
+        self.assertEqual(corrected["title"], "Meeting with Nila")
+        self.assertEqual(
+            corrected["starts_at"], data["proposal"]["arguments"]["starts_at"]
+        )
+        self.assertEqual(
+            self.client.post(
+                "/review/guest/chat", headers=self.h, json=stale
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.rows(), before)
+        self.assertEqual(self.say("Peru NIL A.")["proposal"]["arguments"], corrected)
+        self.assertEqual(self.approve()["result"]["member_ids"], ["Nila"])
+        self.assertEqual(self.say("Spell the name M I R A")["status"], "clarify")
 
     def test_recorded_duration_corrections_keep_approved_id(self):
         row = self.rahul(minutes=30)

@@ -7,13 +7,14 @@ export function decision(text, tool) {
     .trim()
     .replace(/^please /, "")
     .replace(/ (please|thanks|thank you)$/, "");
+  if (/^avunu kani .+/u.test(words)) return null;
   const choice = classify(words, tool);
   return choice && /[?？]/u.test(text) ? "clarify" : choice;
 }
 
 function classify(words, tool) {
   if (
-    /^(?:no|nope|no reject it|no reject|nah|no thanks|reject(?: (?:it|that|this|the proposal|proposal|the change|change))?|(?:dont|do not) (?:approve|confirm|book|schedule|do|cancel)(?: it| that| the change)?|discard(?: it| that| the proposal)?|never mind|nevermind|forget it|cancel (?:the )?proposal|vaddu|voddu|vaddhu|kaadu|వద్దు|కాదు|తిరస్కరించు|reject chey(?:yi|andi)?)$/u.test(
+    /^(?:no|nope|no reject it|no reject|nah|no thanks|reject(?: (?:it|that|this|the proposal|proposal|the change|change))?|(?:dont|do not) (?:approve|confirm|book|schedule|do|cancel)(?: it| that| the change)?|discard(?: it| that| the proposal)?|never mind|nevermind|forget it|cancel (?:the )?proposal|vaddu|vaddudu|voddu|vaddhu|kaadu|వద్దు|కాదు|తిరస్కరించు|reject chey(?:yi|andi)?)$/u.test(
       words,
     )
   )
