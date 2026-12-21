@@ -353,6 +353,8 @@ def options(r, i):
             status="clarify",
         )
         r.checkpoint()
+        if i >= 8:
+            r.say("priya nu cherchu", status="clarify")
         r.say("second" if i % 2 else "first")
         r.expect(
             "18:00" if i % 2 else "15:00",

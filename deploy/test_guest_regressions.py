@@ -481,7 +481,8 @@ class Regressions(unittest.TestCase):
             self.say("Change the meeting with Rahul tomorrow to one hour")["status"],
             "clarify",
         )
-        self.assertEqual(self.say("Include Priya")["status"], "clarify")
+        for text in ("Include Priya", "priya nu cherchu", "Priya ni kuda cherchandi"):
+            self.assertEqual(self.say(text)["status"], "clarify")
         selected = self.say("second")
         self.assertIn("T17:30", selected["proposal"]["arguments"]["starts_at"])
         self.assertEqual(selected["proposal"]["arguments"]["member_ids"], ["Rahul"])

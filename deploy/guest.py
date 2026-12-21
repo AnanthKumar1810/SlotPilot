@@ -1429,18 +1429,9 @@ async def chat(request):
                 result = ask(
                     "I discarded the cancellation. Which meeting should I update, and how?"
                 )
-            elif (
-                options
-                and not choice
-                and (
-                    g.draft.get("invite_choice")
-                    or re.search(
-                        r"\b(?:include|add|invite|change|make|extend)\b|చేర్చ",
-                        message,
-                        re.IGNORECASE,
-                    )
-                )
-            ):
+            # Do not route a new utterance to the last row while a meeting
+            # choice is unresolved, regardless of language or transcription.
+            elif options and not choice:
                 g.edit_options = options
                 result = ask(
                     "Please choose the meeting first. Say an option number, or say 'no' to start over."
