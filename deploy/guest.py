@@ -721,6 +721,18 @@ def include_guest(g, message, *, override_minutes=None):
         "ప్రియని": "Priya",
         "రాహుల్": "Rahul",
     }
+    # Gnani can join the Telugu object marker to a name. Prefer exact
+    # matches, and only resolve a suffix against known names in Telugu syntax.
+    if not match:
+        for n in [*g.draft.get("guests", []), *g.draft.get("edited_members", [])]:
+            existing.setdefault(n.casefold(), n)
+        key = attendee.casefold()
+        if key not in existing and key.endswith(("nu", "ni", "ను", "ని")):
+            stem = key[:-2]
+            if stem in existing:
+                aliases[key] = existing[stem]
+            elif stem in aliases:
+                aliases[key] = aliases[stem]
     person = existing.get(attendee.casefold()) or aliases.get(
         attendee.casefold(), attendee.title()
     )

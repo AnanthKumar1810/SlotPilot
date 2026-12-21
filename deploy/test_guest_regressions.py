@@ -414,6 +414,23 @@ class Regressions(unittest.TestCase):
             self.assertEqual(args["id"], row["id"])
             self.say("Reject proposal")
 
+    def test_joined_suffix_respects_exact_name(self):
+        self.say("Meet Priyanu", {"action": "book", "guests": ["Priyanu"]})
+        self.say("priyanu cherchu")
+        current = guest.sessions[self.h["Authorization"].split()[1]]
+        self.assertEqual(current.draft["guests"], ["Priyanu"])
+        self.say("Reject proposal")
+        self.rahul()
+        for phrase, expected in (
+            ("priyanu cherchu", "Priya"),
+            ("priyani kuda add cheyyi", "Priya"),
+            ("Include Priyanu", "Priyanu"),
+            ("Bhanu cherchu", "Bhanu"),
+        ):
+            proposal = self.say(phrase)["proposal"]
+            self.assertEqual(proposal["arguments"]["member_ids"], ["Rahul", expected])
+            self.say("Reject proposal")
+
     def test_no_op_and_unrelated_change(self):
         row = self.rahul()
         for unclear in ("Include everyone", "Add tomorrow"):

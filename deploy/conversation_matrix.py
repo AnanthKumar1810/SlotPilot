@@ -271,10 +271,11 @@ def member(r, i):
     ][i]
     if i == 2:
         # Gnani transliterates the same Telugu instruction on the production path.
-        r.say("priya nu cherchu")
-        r.expect(people=["Rahul", "Priya"], uid=uid)
-        r.say("Reject proposal", status="completed")
-        assert r.rows()[uid]["member_ids"] == ["Rahul"]
+        for transcript in ("priya nu cherchu", "priyanu cherchu", "priyani cherchandi"):
+            r.say(transcript)
+            r.expect(people=["Rahul", "Priya"], uid=uid)
+            r.say("Reject proposal", status="completed")
+            assert r.rows()[uid]["member_ids"] == ["Rahul"]
     r.say(msg, status="completed" if i == 6 else "clarify" if i >= 7 else "confirm")
     if i >= 7:
         r.say("Add Priya")
