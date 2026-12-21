@@ -646,7 +646,7 @@ def include_guest(g, message, *, override_minutes=None):
     else:
         mixed = re.fullmatch(
             r"([\w\u0c00-\u0c7f]+)(?: ni| nu| ని| ను)?(?: kooda| kuda| కూడా)? "
-            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|చేర్చు|చేర్చండి)",
+            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|cherchu|cherchandi|చేర్చు|చేర్చండి)",
             words,
             re.IGNORECASE,
         )
@@ -1360,7 +1360,7 @@ async def chat(request):
     if sid is None:
         g.telugu = False
     if re.search(
-        r"[\u0c00-\u0c7f]|\b(ganta|araganta|kuda|kooda|nimishalu|repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
+        r"[\u0c00-\u0c7f]|\b(ganta|araganta|cherchu|cherchandi|kuda|kooda|nimishalu|repu|repuu|cheyyi|cheyandi|pettu|sayantram|avunu|naaku|roju|gantalaku)\b",
         message,
         re.IGNORECASE,
     ):

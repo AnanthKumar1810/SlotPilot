@@ -405,6 +405,8 @@ class Regressions(unittest.TestCase):
         for text in (
             "Priya ni kuda add cheyyi",
             "ప్రియను కూడా చేర్చు",
+            "priya nu cherchu",
+            "Priya ni kuda cherchandi.",
             "Add Priya to that meeting",
         ):
             args = self.say(text)["proposal"]["arguments"]
