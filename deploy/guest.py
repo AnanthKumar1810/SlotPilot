@@ -483,6 +483,66 @@ DISCARD = re.compile(
 )
 
 
+def booking_fragment(g, message, intent):
+    """Limit single-field replies to the information the speaker supplied."""
+    if g.draft.get("action") not in (None, "book") or g.slots or g.edit_options:
+        return intent
+    text = " ".join(message.strip().rstrip(".!").split())
+    words = text.casefold()
+    person = re.fullmatch(
+        r"(?:meet|(?:book|schedule) (?:a )?meeting with) ([a-z]+)|([a-z]+) tho meeting pettu",
+        words,
+    )
+    if person:
+        name = person[1] or person[2]
+        if name in {
+            "today",
+            "tomorrow",
+            "me",
+            "everyone",
+            "her",
+            "him",
+            "them",
+            "us",
+            "again",
+            "now",
+        }:
+            return intent
+        current = g.draft.get("guests", [])
+        if current and [n.casefold() for n in current] != [name]:
+            return intent
+        return {"action": "book", "guests": current or [name.capitalize()]}
+    if not g.draft and g.last:
+        return intent
+    days = {"today": 0, "tomorrow": 1, "repu": 1, "రేపు": 1, "ఈరోజు": 0}
+    if words in days:
+        date = datetime.now(IST).date() + timedelta(days=days[words])
+        return {"action": "book", "date": date.isoformat()}
+    clock = re.fullmatch(
+        r"(?:at )?(1[0-2]|[1-9]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+        r"(?::([0-5][0-9]))? ?([ap])\.? ?m",
+        words,
+    )
+    if clock:
+        hour = duration_minutes(clock[1] + " minutes") % 12 + (
+            12 if clock[3] == "p" else 0
+        )
+        return {"action": "book", "time": f"{hour:02}:{clock[2] or '00'}"}
+    afternoon = re.fullmatch(r"(?:madhyahnam|madhyanam) ([a-z]+) gantalaku", words)
+    if afternoon:
+        hours = {
+            "onti": 13,
+            "rendu": 14,
+            "moodu": 15,
+            "mudu": 15,
+            "nalugu": 16,
+            "aidu": 17,
+        }
+        if afternoon[1] in hours:
+            return {"action": "book", "time": f"{hours[afternoon[1]]}:00"}
+    return intent
+
+
 def follow_up(g, message):
     """Resolve short corrections against one draft or the last approved row."""
     words = " ".join(
@@ -526,15 +586,10 @@ def follow_up(g, message):
     )
     if compound:
         spoken = compound[1] or compound[2]
-        if re.fullmatch(r"[a-z]+(?: n[ui])?", spoken) and spoken.split()[0] not in (
-            "free",
-            "prayer",
-            "andarini",
-            "ame",
-            "athani",
-            "vaallani",
-        ):
-            return include_guest(g, spoken + " cherchu", override_minutes=60)
+        if re.fullmatch(r"[a-z]+(?: n[ui])?", spoken):
+            addition = include_guest(g, spoken + " cherchu", override_minutes=60)
+            if addition is not None and addition["status"] != "clarify":
+                return addition
         held = revise_duration(g, 60)
         if held.get("status") == "confirm":
             return ask("I kept the duration. What is the name of the guest to add?")
@@ -765,6 +820,21 @@ def include_guest(g, message, *, override_minutes=None):
             return None
         attendee = mixed[1]
         length = repeated = named = None
+    if attendee.casefold() in {
+        "ame",
+        "amenu",
+        "ameni",
+        "andarini",
+        "andharini",
+        "athani",
+        "athanni",
+        "vaallani",
+        "free",
+        "ఆమె",
+        "ఆమెను",
+        "అందరినీ",
+    }:
+        return ask("What is the name of the guest to add?")
     if repeated and repeated.casefold() != attendee.casefold():
         return ask("Which guest should I add?")
     if attendee.casefold() in {"prayer", "prayers", "player"}:
@@ -1649,7 +1719,7 @@ async def chat(request):
                 source = "Gemini"
                 async with asyncio.timeout(20):
                     decision = await interpret(g, message)
-                result = decide(g, decision, message)
+                result = decide(g, booking_fragment(g, message, decision), message)
             if (
                 prior
                 and source == "Gemini"

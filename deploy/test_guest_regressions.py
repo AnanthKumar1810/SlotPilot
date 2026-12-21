@@ -86,7 +86,7 @@ class Regressions(unittest.TestCase):
 
     def test_pause_and_list_then_review_same_draft(self):
         self.say(
-            "Book a meeting with Sanjay",
+            f"Book a meeting with Sanjay on {day(5)} at 17:00 for 30 minutes",
             {
                 "action": "book",
                 "guests": ["Sanjay"],
@@ -115,7 +115,7 @@ class Regressions(unittest.TestCase):
             "time": "13:00",
             "minutes": 30,
         }
-        self.say("Meet Mira", intent)
+        self.say(f"Meet Mira on {day(6)} at 13:00 for 30 minutes", intent)
         self.assertEqual(self.say("Unclear", intent)["status"], "clarify")
         self.assertEqual(
             self.say("Make it one hour")["proposal"]["arguments"]["ends_at"][11:16],
@@ -126,6 +126,26 @@ class Regressions(unittest.TestCase):
             self.say("Review the draft")["proposal"]["arguments"]["ends_at"][11:16],
             "14:00",
         )
+
+    def test_single_field_speech_rejects_invented_window_and_date(self):
+        for phrase in ("Meet Rahul", "Rahul tho meeting pettu"):
+            self.assertEqual(
+                self.say(
+                    phrase, {"action": "find", "window": "morning", "guests": ["Wrong"]}
+                )["status"],
+                "clarify",
+            )
+            self.say(
+                "madhyahnam moodu gantalaku",
+                {"action": "book", "date": day(0), "time": "15:00"},
+            )
+            self.assertEqual(self.say("muppai aidu nimishalu")["status"], "clarify")
+            args = self.say("Repu", {"action": "find", "date": day(2)})["proposal"][
+                "arguments"
+            ]
+            self.assertEqual(args["member_ids"], ["Rahul"])
+            self.assertEqual(args["ends_at"][:16], day(1) + "T15:35")
+            self.say("Reject proposal")
 
     def test_spoken_duration_before_date(self):
         self.say("Book a meeting with Rahul", {"action": "book", "guests": ["Rahul"]})
@@ -300,7 +320,7 @@ class Regressions(unittest.TestCase):
 
     def rahul(self, clock="15:00", minutes=14):
         self.say(
-            "Book a meeting with Rahul",
+            f"Book a meeting with Rahul tomorrow at {clock} for {minutes} minutes",
             {
                 "action": "book",
                 "date": day(1),
@@ -378,7 +398,7 @@ class Regressions(unittest.TestCase):
 
     def test_guests_pending_and_revisions(self):
         self.say(
-            "Book a meeting with Rahul",
+            "Book a meeting with Rahul tomorrow at 3 PM for 40 minutes",
             {
                 "action": "book",
                 "guests": ["Rahul"],
@@ -414,6 +434,24 @@ class Regressions(unittest.TestCase):
             args = self.say(text)["proposal"]["arguments"]
             self.assertEqual(args["member_ids"], ["Rahul", "Priya"])
             self.assertEqual(args["id"], row["id"])
+            self.say("Reject proposal")
+
+    def test_repeated_name_and_unclear_compounds(self):
+        self.say("Meet Rahul", {"action": "find", "window": "morning"})
+        self.say(
+            "Meet Rahul", {"action": "find", "guests": ["Wrong"], "window": "morning"}
+        )
+        self.say("Thirty five minutes")
+        self.say("Tomorrow")
+        args = self.say("at three pm")["proposal"]["arguments"]
+        self.assertEqual(args["member_ids"], ["Rahul"])
+        self.approve()
+        for key in ("ame nu", "amenu", "andharini", "athanni", "kriyaanu"):
+            self.assertEqual(
+                self.say("oka gantaki marchi " + key + " cherchu")["status"], "clarify"
+            )
+            args = self.say("priyanu cherchu")["proposal"]["arguments"]
+            self.assertIn("T16:00", args["ends_at"])
             self.say("Reject proposal")
 
     def test_unclear_addition_holds_duration_without_guessing(self):
@@ -460,7 +498,7 @@ class Regressions(unittest.TestCase):
 
     def test_ambiguous_spoken_suffix(self):
         self.say(
-            "Book meeting with Priyan",
+            "Book meeting with Priyan tomorrow at 6 PM for 30 minutes",
             {
                 "action": "book",
                 "guests": ["Priyan"],
@@ -666,7 +704,7 @@ class Regressions(unittest.TestCase):
 
     def test_change_that_to_one_hour(self):
         self.say(
-            "Book a meeting with Rahul",
+            "Book a meeting with Rahul tomorrow at 3 PM for 30 minutes",
             {
                 "action": "book",
                 "guests": ["Rahul"],
