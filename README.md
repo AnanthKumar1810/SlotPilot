@@ -2,13 +2,55 @@
 
 # SlotPilot
 
-**Book a meeting, change your mind, and keep the same calendar entry.**
+**Schedule meetings by text or voice in English and Telugu.**<br />
+Book a meeting, change its duration, or add someone by name. Review the change before it reaches your calendar.
 
-[Open the live workspace](https://slotpilot-review-5ysi.onrender.com/) · [Explore the REST API](https://slotpilot-review-5ysi.onrender.com/docs) · [View CI runs](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml)
+[Live demo](https://slotpilot-review-5ysi.onrender.com/) · [Two-minute walkthrough](#try-slotpilot) · [Local setup](#run-the-backend) · [API docs](https://slotpilot-review-5ysi.onrender.com/docs) · [Calendar roadmap](#calendar-integrations)
+
+[![CI for main](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml/badge.svg?branch=main)](https://github.com/AnanthKumar1810/SlotPilot/actions/workflows/slotpilot.yml?query=branch%3Amain)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1)
 
 </div>
 
-SlotPilot is a scheduling assistant with a REST API for applications and nine Model Context Protocol (MCP) tools for agents. Both interfaces use the same Python scheduling service. PostgreSQL enforces availability for every participant, even when two clients try to book the same time.
+> **[Try SlotPilot in your browser](https://slotpilot-review-5ysi.onrender.com/)** with a private guest calendar and fictional data. No sign-in or API keys required. The first load can take about a minute.
+
+## Try SlotPilot
+
+The quickest way to test SlotPilot is to change your mind **after** a booking. Wait for **Guest calendar**, then send these messages one at a time.
+
+| You say | What to look for |
+| --- | --- |
+| “Book a meeting with Rahul tomorrow at 3 PM for 30 minutes.” | A proposal for 3:00–3:30 PM IST appears. Nothing is booked yet. |
+| “I approve.” | One meeting with Rahul appears on the calendar. |
+| “Change that to one hour.” | SlotPilot keeps Rahul and the start time, then proposes a 4:00 PM finish. |
+| “Reject it.” | The original meeting still ends at 3:30 PM. There’s no second booking. |
+
+If 3 PM is busy, choose another start time with an hour free and adjust the times above. A suggested slot stays open to other bookings until you approve.
+
+The guest calendar is separate from the organizer API. To try voice, select **Voice → Enable hands-free**, allow the microphone, wait for **Standby** and say “Hey SlotPilot, list my meetings.” See [voice and memory](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#voice-and-memory) for data handling and limits.
+
+## Calendar integrations
+
+**Available today**
+
+ SlotPilot uses its own PostgreSQL calendars. The demo stays separate from your personal and work events.
+
+**Planned support for Google Calendar and Microsoft Outlook**
+
+We plan to connect SlotPilot to your existing accounts so you can keep using your usual calendar. For example, “Move my review with Priya to Friday” would update the existing invitation in the calendar you selected.
+
+1. **Connect an account.** Sign in through OAuth, choose a calendar and grant access to check availability. Request write access only when you want SlotPilot to make changes.
+2. **Find a time.** Check busy periods through the [Google Calendar API](https://developers.google.com/workspace/calendar/api/v3/reference) or [Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/calendar-getschedule?view=graph-rest-1.0) for Microsoft 365 work and school accounts. Show alternatives when a time is taken and flag anyone whose availability is unknown.
+3. **Review and save.** Show the calendar, attendees and time zone. After approval, recheck the slot and create, update or cancel the event through the provider. Keep its event ID so follow-up edits target the same invitation.
+4. **Handle outside edits.** If someone changes the event in Google Calendar or Outlook, fetch the latest version and ask for a fresh review before overwriting it.
+
+Microsoft Graph’s `getSchedule` method doesn’t support personal Outlook accounts. We’ll evaluate a separate way to check availability for those accounts.
+
+## Developer guide
+
+Applications use REST and agents use nine Model Context Protocol (MCP) tools. Both call the same Python scheduling service. PostgreSQL prevents overlapping bookings for each participant, even when two clients compete for the same slot.
 
 **Branch guide** · This default branch contains the organizer backend. The [full application](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness) adds the web workspace, English and Telugu voice controls, guest calendars and optional saved memory. The hosted demo uses that version.
 
@@ -19,21 +61,6 @@ SlotPilot is a scheduling assistant with a REST API for applications and nine Mo
 | Run the voice workspace | [Full application setup](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#run-the-web-workspace) | Docker, Gemini and Gnani keys |
 | Build a client | [Interface reference](#interface-reference) | A bearer token for the target environment |
 | Review the implementation | [Architecture](#architecture) · [Tests](#verification) · [Code map](#code-map) | A disposable database for write tests |
-
-## Try SlotPilot
-
-Open the [hosted workspace](https://slotpilot-review-5ysi.onrender.com/) and wait for **Guest calendar**. A cold start can take about a minute. Use sample data. No sign-in or personal provider keys are needed.
-
-| Your message | What to check |
-| --- | --- |
-| “Book a meeting with Rahul tomorrow at 3 PM for 30 minutes.” | Check the date, participant and end time on the proposal. The calendar should still be unchanged. |
-| “I approve.” | One meeting appears from 3:00 to 3:30 PM IST. |
-| “Change that to one hour.” | The next proposal refers to the same meeting and ends at 4:00 PM. |
-| “Reject it.” | The original 30-minute meeting stays on the calendar. |
-
-If the slot is already occupied, choose a free alternative. A suggestion does not reserve a time.
-
-The guest calendar is separate from the organizer API. To try voice, select **Voice → Enable hands-free**, allow the microphone, wait for **Standby** and say “Hey SlotPilot, list my meetings.” See [voice and memory](https://github.com/AnanthKumar1810/SlotPilot/tree/reviewer-readiness#voice-and-memory) for data handling and limits.
 
 ## Run the backend
 
