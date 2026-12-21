@@ -146,6 +146,14 @@ test("a provider failure cannot authorize a pending booking or kill the micropho
   await mic.clip(9, "no", { text: "no" });
   assert.deepEqual(mic.events, ["repeat", "repeat", "repeat", "no"]);
 });
+test("provider throttling keeps the mic open without replaying approval", async (t) => {
+  const mic = await harness(t);
+  await mic.clip(10, "yes", { status: 429, code: "provider_limit" });
+  assert.deepEqual(mic.events, ["repeat"]);
+  await mic.clip(10, "no", { text: "no" });
+  assert.deepEqual(mic.events, ["repeat", "no"]);
+  assert.equal(mic.requests(), 2);
+});
 test("a quiet answer reaches transcription", async (t) => {
   const mic = await harness(t);
   await mic.clip(10, "yes", { text: "yes" }, 0.009);

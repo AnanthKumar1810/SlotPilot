@@ -262,7 +262,13 @@ export function localMic({ token, awake, wake, status, failure, meter }) {
             if (!response.ok) {
               const problem = await response.json().catch(() => ({}));
               const message = speechIssue(response.status, problem?.code);
-              if (response.status === 422 || response.status >= 500)
+              // A transient Gnani throttle leaves the microphone and calendar
+              // usable. Never submit the local preview or retry an approval.
+              if (
+                response.status === 422 ||
+                response.status >= 500 ||
+                (response.status === 429 && problem?.code === "provider_limit")
+              )
                 throw new DOMException(message, "UnclearSpeech");
               throw Error(message);
             }
