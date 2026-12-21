@@ -518,6 +518,37 @@ def follow_up(g, message):
         return ask("Spell one name with a space between each letter.")
     words = re.sub(r"^(?:yes but |avunu kani |wait |actually |okay now )", "", words)
     words = re.sub(r" (?:as well|please)$", "", words)
+    # A name lost in mixed-language speech must not be inferred from
+    # history. Keep the stated duration in the draft, never a consent card.
+    compound = re.fullmatch(
+        r"(.+?) cherchi oka ganta chey(?:yi|i)?|oka gantaki marchi (.+?) cherchu",
+        words,
+    )
+    if compound:
+        spoken = compound[1] or compound[2]
+        if re.fullmatch(r"[a-z]+(?: n[ui])?", spoken) and spoken.split()[0] not in (
+            "free",
+            "prayer",
+            "andarini",
+            "ame",
+            "athani",
+            "vaallani",
+        ):
+            return include_guest(g, spoken + " cherchu", override_minutes=60)
+        held = revise_duration(g, 60)
+        if held.get("status") == "confirm":
+            return ask("I kept the duration. What is the name of the guest to add?")
+        return held
+    if re.fullmatch(
+        r"(?:ame(?: na|nu)?|andarini|andharini|athanni|vaallani) cherchu", words
+    ):
+        return ask("What is the name of the guest to add?")
+    if re.search(r"\b(?:prayer|prayers|player)\b", words) and re.search(
+        r"\b(?:include|add|invite|cherchu)\b", words
+    ):
+        return ask(
+            "Did you mean Priya? Say “Include Priya” or repeat the guest’s name."
+        )
     if words in ("wait", "hold on", "one second", "ఆగు"):
         return ask("Paused. Tell me what to change when you're ready.")
     if words in (
@@ -725,8 +756,8 @@ def include_guest(g, message, *, override_minutes=None):
         length, repeated, attendee, named = match.groups()
     else:
         mixed = re.fullmatch(
-            r"([\w\u0c00-\u0c7f]+)(?: ni| nu| ని| ను)?(?: kooda| kuda| కూడా)? "
-            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|cherchu|cherchandi|piluvu|చేర్చు|చేర్చండి)",
+            r"([\w\u0c00-\u0c7f]+)(?: ni| nu| ని| ను)?(?: kooda| kuda| కూడా| daniki)? "
+            r"(?:add chey(?:yi|yandi)?|include chey(?:yi|yandi)?|cherchu|cherchandi|piluvu|aahaninchu|cherchagala va|చేర్చు|చేర్చండి)",
             words,
             re.IGNORECASE,
         )
@@ -809,7 +840,7 @@ def include_guest(g, message, *, override_minutes=None):
         key = attendee.casefold()
         if key not in existing and key.endswith(("nu", "ni", "ne", "ను", "ని")):
             stem = key[:-2]
-            if key.endswith("nni") and key[:-3] in existing:
+            if key.endswith(("nni", "nnu")) and key[:-3] in existing:
                 if stem in existing:
                     return ask("What is the name of the guest to add?")
                 stem = key[:-3]
@@ -1386,6 +1417,7 @@ def telugu_reply(result):
         ("Those details", "వివరాలు మారలేదు. ఏం మార్చాలో చెప్పండి."),
         ("Paused.", "ఆగాను. ఏం మార్చాలో చెప్పండి."),
         ("I kept the draft", "వివరాలు అలాగే ఉంచాను. ఏమి మార్చాలి?"),
+        ("I kept the duration", "వ్యవధి గుర్తుంచుకున్నాను. ఎవరిని చేర్చాలి?"),
         ("What is the name", "ఎవరిని చేర్చాలి?"),
         ("By how many", "ఎన్ని నిమిషాలు మార్చాలి?"),
         ("What total", "మొత్తం ఎన్ని నిమిషాలు ఉండాలి?"),
@@ -1524,7 +1556,14 @@ async def chat(request):
                 "no",
                 "reject change",
                 "reject proposal",
-            ) or (had_pending and DISCARD.search(message)):
+            ) or (
+                had_pending
+                and (
+                    DISCARD.search(message)
+                    or message.casefold().strip(" .!")
+                    == "adi vaddu manasu marchukunnanu"
+                )
+            ):
                 g.draft = {}
                 g.slots = []
                 result = outcome("completed", "Discarded. Nothing changed.")

@@ -416,6 +416,28 @@ class Regressions(unittest.TestCase):
             self.assertEqual(args["id"], row["id"])
             self.say("Reject proposal")
 
+    def test_unclear_addition_holds_duration_without_guessing(self):
+        row = self.rahul(minutes=30)
+        result = self.say("free ani cherchi oka ganta cheyyi")
+        self.assertEqual(result["status"], "clarify")
+        self.assertNotIn("proposal", result)
+        for phrase in (
+            "Ee meeting ki prayer ni cherchu",
+            "andarini cherchu",
+            "Ame na cherchu",
+        ):
+            self.assertEqual(self.say(phrase)["status"], "clarify")
+        args = self.say("priyanu cherchu")["proposal"]["arguments"]
+        self.assertEqual(args["member_ids"], ["Rahul", "Priya"])
+        self.assertIn("T16:00", args["ends_at"])
+        self.assertEqual(args["id"], row["id"])
+        self.assertIn(row, self.rows())
+        self.say("Reject proposal")
+        self.assertEqual(
+            self.say("oka gantaki marchi priyannu cherchu")["proposal"]["arguments"],
+            args,
+        )
+
     def test_spelling_correction_updates_generic_title_only(self):
         for title, corrected in (
             ("Call with Naila", "Call with Nila"),
