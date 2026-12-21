@@ -38,7 +38,7 @@ function classify(words, tool) {
     /^(?:(?:yes|yeah|ok|okay) )?(?:accepted|approved|confirmed|(?:i )?(?:accept|confirm)|(?:i am|im) (?:approving|accepting|confirming))(?: (?:it|this|that|the change|the proposal))?$/.test(
       words,
     ) ||
-    /^(?:accept chey(?:yi|andi)?|(?:nenu )?(?:aa?modisth?unnaa?nu|angeekaristh?unnaa?nu|oppukuntunnaa?nu)|(?:నేను )?(?:ఆమోదిస్తున్నాను|అంగీకరిస్తున్నాను|ఒప్పుకుంటున్నాను))$/u.test(
+    /^(?:accept chey(?:yi|andi)?|(?:nenu )?(?:aa?modisth?unnaa?nu|ang(?:ee|i)karisth?unnaa?nu|oppukuntunnaa?nu)|(?:నేను )?(?:ఆమోదిస్తున్నాను|అంగీకరిస్తున్నాను|ఒప్పుకుంటున్నాను))$/u.test(
       words,
     )
   )
@@ -65,5 +65,13 @@ export function voiceDecision(message, pending, cycle, recovered) {
   const choice = decision(message, pending?.approval.tool);
   if (!pending) return choice === "approve" ? "missing" : null;
   if (recovered || cycle?.proposal !== pending) return "clarify";
+  // Gnani returned identical bare transcripts for "Accepted?" and
+  // "Accepted." Ask for an explicit command instead of inferring intonation.
+  const normalized = message.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  if (/^(?:accepted|approved|confirmed)$/.test(normalized)) return "clarify";
+  if (
+    /^(?:angikarinchara|amodinsevadu|sare che|khali ga unte ameodisthanu)$/.test(normalized)
+  )
+    return "clarify";
   return choice;
 }

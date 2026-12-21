@@ -633,7 +633,7 @@ async function converse(message, cycle, recovered) {
   if (choice === "missing") return "There is no pending change to confirm.";
   if (choice === "clarify") {
     cycle.proposal = pending;
-    return "Nothing changed. Please review the current proposal and repeat your decision or edit.";
+    return "Nothing changed. Check the proposal and give an explicit decision or correction.";
   }
   const r = await send(
     choice === "reject" ? "Reject proposal" : message,

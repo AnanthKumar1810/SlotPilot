@@ -488,7 +488,7 @@ def follow_up(g, message):
     words = " ".join(
         re.sub(r"[,!]", " ", message.casefold().strip().rstrip(".")).split()
     )
-    words = re.sub(r"^(?:yes but |wait |actually |okay now )", "", words)
+    words = re.sub(r"^(?:yes but |avunu kani |wait |actually |okay now )", "", words)
     words = re.sub(r" (?:as well|please)$", "", words)
     if words in ("wait", "hold on", "one second", "ఆగు"):
         return ask("Paused. Tell me what to change when you're ready.")
@@ -498,6 +498,8 @@ def follow_up(g, message):
         "oka ganta cheyyi",
         "oka ganta chey",
         "oka gantache",
+        "oka gantacheyi",
+        "oka gantaki marchu",
         "one hour cheyyi",
     ):
         return revise_duration(g, 60)
@@ -510,6 +512,9 @@ def follow_up(g, message):
         r"(.+?) (?:నిమిషాలు|nimishalu|minutes) (?:చేయి|cheyyi|chey|cheyi)",
         words,
     )
+    change_to = re.fullmatch(r"(.+?) nimishalaku marchu", words)
+    if change_to and (minutes := spoken_minutes(change_to[1])):
+        return revise_duration(g, minutes)
     if indic and (minutes := spoken_minutes(indic[2])):
         return revise_duration(g, minutes, indic[1])
     delta_edit = re.fullmatch(

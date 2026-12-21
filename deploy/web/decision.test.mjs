@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { voiceDecision } from "./decision.js";
+import { decision, voiceDecision } from "./decision.js";
 const card = { approval: { tool: "book_appointment" } };
 const cycle = { proposal: card };
 test("spoken affirmative applies only to the active card", () => {
@@ -64,13 +64,10 @@ test("natural decisions are bound to the reviewed proposal", () => {
   for (const phrase of [
     "I am approving",
     "I’m approving it.",
-    "Accepted.",
     "I accept",
     "Amodistunnanu",
     "నేను ఆమోదిస్తున్నాను",
     "Nenu aamodisthunnanu.",
-    "Approved!",
-    "Confirmed",
     "I confirm",
     "ఆమోదిస్తున్నాను",
     "అంగీకరిస్తున్నాను",
@@ -120,4 +117,15 @@ test("natural confirmations and interrupted edits remain distinct", () => {
     "Yes but",
   ])
     assert.notEqual(voiceDecision(text, card, cycle, false), "approve");
+});
+
+test("ambiguous Gnani transcripts ask for a fresh explicit decision", () => {
+  for (const text of [
+    "Accepted", "Accepted?", "Accepted.", "Accepted!", "Accepted…", "Approved!", "Confirmed", "Angikarinchara?", "Sare che", "Amodinsevadu", "khali ga unte ameodisthanu",
+  ]) assert.equal(voiceDecision(text, card, cycle, false), "clarify");
+  assert.equal(decision("Accepted.", "book_appointment"), "approve");
+  for (const text of ["Angikaristhunnanu", "Nenu amodisthunnanu", "I approve"]) {
+    assert.equal(voiceDecision(text, card, cycle, false), "approve");
+    assert.equal(voiceDecision(text, card, cycle, true), "clarify");
+  }
 });

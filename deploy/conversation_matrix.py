@@ -553,7 +553,25 @@ def speech(r, i):
         ],
         text=True,
     ).strip()
-    if i < 5:
+    if i == 1:
+        # Gnani sometimes transcribes both "Accepted?" and "Accepted."
+        # as the same word. Preserve the proposal for an explicit answer.
+        assert choice == "clarify" and r.rows() == r.initial
+        assert (
+            subprocess.check_output(
+                [
+                    "node",
+                    "--input-type=module",
+                    "-e",
+                    "import {voiceDecision} from './deploy/web/decision.js';const p=JSON.parse(process.argv[1]);console.log(voiceDecision('I accept',p,{proposal:p},false))",
+                    json.dumps(r.pending),
+                ],
+                text=True,
+            ).strip()
+            == "approve"
+        )
+        r.approve()
+    elif i < 5:
         assert choice == "approve"
         r.approve()
     elif i < 7:

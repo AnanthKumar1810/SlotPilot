@@ -418,6 +418,10 @@ class Regressions(unittest.TestCase):
         row = self.rahul(minutes=30)
         for transcript, expected in (
             ("Extended by fifteen minutes", "15:45"),
+            ("Avunu kani oka ganta cheyyi", "16:00"),
+            ("oka gantacheyi.", "16:00"),
+            ("oka gantaki marchu", "16:00"),
+            ("muppai aidu nimishalaku marchu.", "15:35"),
             ("Aguu nalabai aidu nimishalu cheyyi", "15:45"),
             ("Rahul meeting nalabai aidu nimishalu cheyyi.", "15:45"),
             ("Inko padhenenu nimishalu penchu", "15:45"),
