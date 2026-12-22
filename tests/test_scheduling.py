@@ -68,3 +68,51 @@ def test_invalid_requests(conn, users):
         with pytest.raises(ValueError):
             book(conn, a, title, start, END, [])
     book(conn, a, "Valid", START, END, [])
+
+
+def test_cancelled_takes_precedence_over_unchanged_time(conn, users):
+    a, b, _ = users
+    uid = book(conn, a, "Review", START, END, [b])["id"]
+    with pytest.raises(Conflict, match="already at this time"):
+        reschedule(conn, a, uid, START, END)
+    cancel(conn, a, uid)
+    for start, end in [(START, END), (END, LATER)]:
+        with pytest.raises(Conflict, match="Cannot reschedule a cancelled appointment"):
+            reschedule(conn, a, uid, start, end)
+    with pytest.raises(NotFound):
+        reschedule(conn, b, uid, START, END)
+
+
+def test_appointment_limit_does_not_shorten_availability(conn, users):
+    from slotpilot.availability import availability
+
+    a, _, _ = users
+    day = timedelta(days=1)
+    over = day + timedelta(microseconds=1)
+    availability(conn, a, START, START + 31 * day, [])
+    with pytest.raises(ValueError, match="24 hours"):
+        book(conn, a, "Long", START, START + over, [])
+    meeting = book(conn, a, "Day", START, START + day, [])
+    with pytest.raises(ValueError, match="24 hours"):
+        reschedule(conn, a, meeting["id"], END, END + over)
+    assert get(conn, a, meeting["id"]) == meeting
+    assert reschedule(conn, a, meeting["id"], END, END + day)["ends_at"] == END + day
+
+
+def test_only_participant_foreign_keys_are_translated(conn, users):
+    from psycopg.errors import ForeignKeyViolation
+
+    from slotpilot.scheduling import _write
+
+    a, _, _ = users
+    for actor, guests in [(uuid4(), []), (a, [uuid4()])]:
+        with pytest.raises(ValueError, match="Unknown participant"):
+            book(conn, actor, "Review", START, END, guests)
+    # A missing appointment indicates inconsistent data, not an unknown guest.
+    with pytest.raises(ForeignKeyViolation):
+        with _write(conn):
+            conn.execute(
+                """INSERT INTO reservations (appointment_id, user_id, starts_at, ends_at)
+                   VALUES (%s, %s, %s, %s)""",
+                (uuid4(), a, START, END),
+            )
